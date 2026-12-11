@@ -31,18 +31,35 @@ def train_ppo(task: Task, wind: Wind, config: RLConfig = RLConfig(), seed: int =
     forecast error at one of `sigmas` (default: the task's own). Returns (params, spec, training curve)."""
     if task.name == "station_keeping":
         raise ValueError("station keeping trains QR-DQN (train_qrdqn); PPO is for the fleet tasks")
+    if task.physics != "kinematic" or task.sharing != "shared":
+        raise ValueError("the simulator's trainers fly the kinematic balloon with the shared belief; train on the Gymnasium "
+                         "environment (balloongym.gym_env, any RL library) for physics='ble' or sharing='own'")
     spec = rl.Spec(task.objective, task.n_balloons, learns, task.n_moves, task.radius_km, task.balloon, task.belief, view)
     missions = draw_missions(task, wind.truth, range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + config.train_seeds))
     params, curve = rl.train(spec, wind.truth, missions, sigmas or (task.belief.sigma,), config, jax.random.key(seed), log=log)
     return params, spec, curve
 
 
+def qr_for_step(config: QRConfig, step_minutes: float) -> QRConfig:
+    """BLE's settings are per 3 min step. At another step keep their meaning in time: the discount per hour and
+    the exploration phases' lengths in hours"""
+    ratio = step_minutes / 3.0
+    if ratio == 1.0:
+        return config
+    return config._replace(gamma=config.gamma**ratio, policy_phase=max(1, round(config.policy_phase / ratio)),
+                           explore_phase=max(1, round(config.explore_phase / ratio)))
+
+
 def train_qrdqn(task: Task, wind: Wind, config: QRConfig = QRConfig(), seed: int = 0, steps: int = 200_000, chunk: int = 500,
                 eval_every: int = 5000, train_missions: int = 2048, log=print) -> tuple[list, list[dict]]:
     """QR-DQN on station keeping, as scripts/train_qrdqn.py runs it: `steps` vector steps of config.envs
     balloons, validated on 64 launches every `eval_every`. Returns the best-on-validation weights and the curve."""
-    if task.name != "station_keeping":
-        raise ValueError("QR-DQN is BLE's station-keeping agent")
+    if task.name != "station_keeping" or task.n_balloons != 1:
+        raise ValueError("QR-DQN is BLE's station-keeping agent, one balloon")
+    if task.physics != "kinematic" or task.sharing != "shared":
+        raise ValueError("the simulator's trainers fly the kinematic balloon with the shared belief; train on the Gymnasium "
+                         "environment (balloongym.gym_env, any RL library) for physics='ble' or sharing='own'")
+    config = qr_for_step(config, task.step_minutes)
     env = StationEnv.build(task, wind)
     train = missions_for(task, wind, range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + train_missions))
     valid = missions_for(task, wind, range(VALIDATION_SEED_OFFSET, VALIDATION_SEED_OFFSET + 64))

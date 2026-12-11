@@ -8,7 +8,15 @@ Settings (docs/benchmark-paper-plan-2026-11-19.md), each changing one thing:
     season          the same policies and references, scored in the opposite season
     forecast_shift  PPO trained with a forecast error about BLE's size (SHIFT_SIGMA_MS) and scored with a day-old
                     forecast's (3.2 m/s): does a policy trained on an easy forecast hold up on a real one?
-    fleet           the fleet tasks with FLEET_SIZE balloons sharing one belief and reward
+    fleet           every task with FLEET_SIZE balloons and one reward; station keeping as coverage (held while any
+                    balloon is within 50 km). References with the cooperative belief and joint planning (the
+                    simulator's fleet), and MPC in the other three cooperation modes (balloongym.cooperation): own
+                    belief, own planning, or both, which splits what cooperating is worth into what pooling
+                    readings gives and what planning together gives. PPO with the shared belief; QR-DQN is BLE's
+                    one-balloon agent
+    physics         every task with BLE's balloon (balloongym.physics: vent to rise, pump to sink, a solar battery and
+                    BLE's safety layers) in place of the kinematic one, references only: how much the planner, which
+                    plans with the kinematic model, loses to the real balloon's limits
 
 Every reference controller flies every test launch as its own job (an MPC flight takes 10 s to minutes), so a
 failure costs one row. A learned policy's evaluation is one job per policy, all its splits in it.
@@ -24,13 +32,16 @@ FLEET_TASKS = ("reach", "max_distance", "waypoints")
 FLEET_SIZE = 4
 DAY_OLD_SIGMA_MS = 3.2
 SHIFT_SIGMA_MS = 0.64  # about BLE's noise at BLE's size: a fifth of a day-old forecast's error (fidelity results 2026-11-18)
-SETTINGS = ("control", "season", "forecast_shift", "fleet")
+SETTINGS = ("control", "season", "forecast_shift", "fleet", "physics")
 
 REFERENCES = {
     "fleet": ("coast", "greedy", "fixed_plan", "mpc", "mpc_blind", "mpc_truth", "hindsight"),
     "station": ("coast", "greedy", "mpc", "mpc_blind", "mpc_truth"),  # no fixed plan or hindsight (decisions 53, 55)
 }
-FLEET_REFERENCES = ("coast", "mpc", "hindsight")
+FLEET_REFERENCES = {"fleet": ("coast", "mpc", "hindsight"), "station": ("coast", "greedy", "mpc")}
+COOPERATION_MODES = (("shared", "own"), ("own", "joint"), ("own", "own"))  # (sharing, planning) beyond the default
+COOPERATION_REFERENCES = ("mpc",)
+PHYSICS_REFERENCES = {"fleet": ("coast", "mpc"), "station": ("coast", "greedy", "mpc")}  # flown in every mode: the model-based controller, no training
 
 MINUTES = {"coast": 20, "greedy": 90, "mpc": 120, "mpc_blind": 120, "mpc_truth": 120, "fixed_plan": 120, "hindsight": 480}
 """Time limit of one reference flight, by controller (doubled for a fleet). Generous: a late job loses its row"""
@@ -102,14 +113,25 @@ def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
         if setting in settings:
             flights += [(setting, split, task, 1, c) for task in ("station_keeping", *FLEET_TASKS)
                         for c in REFERENCES["station" if task == "station_keeping" else "fleet"]]
+    flights = [(*f, ("shared", "joint")) for f in flights]
     if "fleet" in settings:
-        flights += [("fleet", "test", task, FLEET_SIZE, c) for task in FLEET_TASKS for c in FLEET_REFERENCES]
-    for setting, split, task, n, controller in flights:
-        minutes = MINUTES[controller] * (2 if n > 1 else 1)
+        tasks = ("station_keeping", *FLEET_TASKS)
+        flights += [("fleet", "test", task, FLEET_SIZE, c, ("shared", "joint")) for task in tasks
+                    for c in FLEET_REFERENCES["station" if task == "station_keeping" else "fleet"]]
+        flights += [("fleet", "test", task, FLEET_SIZE, c, mode) for task in tasks for c in COOPERATION_REFERENCES for mode in COOPERATION_MODES]
+    if "physics" in settings:
+        flights += [("physics", "test", task, 1, c, ("shared", "joint")) for task in ("station_keeping", *FLEET_TASKS)
+                    for c in PHYSICS_REFERENCES["station" if task == "station_keeping" else "fleet"]]
+    for setting, split, task, n, controller, (sharing, planning) in flights:
+        default = (sharing, planning) == ("shared", "joint")
+        minutes = MINUTES[controller] * (2 if n > 1 else 1) * (1 if default else n)  # a mode off the default plans once per balloon
         for seed in _seeds(run):
-            name = f"ref-{setting}-{task}-n{n}-{controller}-seed{seed}"
+            mode = "" if default else f"-{sharing}-{planning}"
+            name = f"ref-{setting}-{task}-n{n}-{controller}{mode}-seed{seed}"
             args = ("scripts/evaluate.py", "--task", task, "--controller", controller, "--n-balloons", str(n), *run.where(split),
-                    "--seeds", str(seed), "--setting", setting, "--out", f"{rows}/{name}.jsonl")
+                    "--seeds", str(seed), "--setting", setting, *(() if default else ("--sharing", sharing, "--planning", planning)),
+                    *(("--physics", "ble") if setting == "physics" else ()),
+                    "--out", f"{rows}/{name}.jsonl")
             out.append(Job("reference", name, args, Resources(minutes=minutes)))
 
     # the learned policies: train[i] and learned[i] are the same policy, so evaluation i waits on training i

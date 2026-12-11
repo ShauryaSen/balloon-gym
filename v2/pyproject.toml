@@ -18,6 +18,7 @@ dependencies = [
 dev = ["pytest", "ruff"]
 gpu = ["jax[cuda12]"]
 records = ["xarray", "zarr>=3", "gcsfs"]  # scripts/make_record.py: ERA5 from ARCO
+nvidia = ["xarray", "netCDF4"]  # balloongym.cbottle reads cBottle-video's NetCDF; balloongym.earth2 takes any Earth2Studio source (install earth2studio itself)
 
 [build-system]
 requires = ["hatchling"]

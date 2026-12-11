@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from balloongym import records  # noqa: E402
+from balloongym import kernels, records  # noqa: E402
 from balloongym.sim.config import RLConfig  # noqa: E402
 from balloongym.tasks import make_task  # noqa: E402
 from balloongym.train import train_ppo  # noqa: E402
@@ -36,6 +36,9 @@ def main() -> None:
     ask.add_argument("--blind", action="store_true", help="the belief never takes a reading")
     ask.add_argument("--view", default="column", choices=("column", "patch", "ahead"))
     ask.add_argument("--seed", type=int, default=0)
+    ask.add_argument("--kernel", choices=("default", "fit"), default="default",
+                     help="the belief's kernel: fitted to ERA5 (default) or to this wind (balloongym.kernels)")
+    ask.add_argument("--step-minutes", type=float, default=None, help="time between actions (default: the task's own)")
     ask.add_argument("--set", action="append", default=[], help="an RLConfig field=value")
     ask.add_argument("--out", required=True)
     a = ask.parse_args()
@@ -43,7 +46,8 @@ def main() -> None:
     overrides = {k: type(getattr(base, k))(v) for k, v in (s.split("=") for s in a.set)}
     config = dataclasses.replace(base, **overrides)
     wind, source, starts = records.open_wind(a.task, a.split or a.wind or "synthetic")
-    task = make_task(a.task, n_balloons=a.n_balloons, sigma_ms=a.sigma, starts=starts)
+    task = make_task(a.task, n_balloons=a.n_balloons, sigma_ms=a.sigma, starts=starts, step_minutes=a.step_minutes)
+    task = kernels.fit_task(task, wind, a.kernel, keep_sigma=a.sigma is not None)
     params, spec, curve = train_ppo(task, wind, config, seed=a.seed, learns=not a.blind, view=a.view)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)

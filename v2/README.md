@@ -18,8 +18,11 @@ code.
 | `BalloonGym/MaxDistance-v0` | get as far from launch as possible | 3 h | summed distance from launch (km) |
 | `BalloonGym/Waypoints-v0` | visit three points in a 2,000 km downwind chain | 3 h | summed distance to unvisited points (km) |
 
-`ReachFleet-v0`, `MaxDistanceFleet-v0` and `WaypointsFleet-v0` fly four balloons that share one belief and one
-reward.
+Each has a `Fleet-v0` version (`StationKeepingFleet-v0`, `ReachFleet-v0`, ...) with four balloons sharing one
+belief and one reward. Fleet station keeping is coverage: the station is held while any balloon is within 50 km.
+
+Every task takes `step_minutes`, the time between actions. The defaults are 3 min for station keeping and 3 h for
+the others; 30 or 60 min works for all four. The episode, climb rate and reference MPC keep their lengths in hours.
 
 Station keeping is in BLE's form: Pasetsky et al.'s control setup, and BLE's observation, reward and agent
 (DESIGN 54, 57). The other three are the sweep's fleet objectives: 50 moves of 3 h, launches between 20N and
@@ -28,7 +31,7 @@ Station keeping is in BLE's form: Pasetsky et al.'s control setup, and BLE's obs
 ## Install
 
 ```bash
-pip install -e ".[dev]"      # from this folder; add ",records" to build ERA5 records, ",gpu" for CUDA
+pip install -e ".[dev]"      # from this folder; add ",records" to build ERA5 records, ",gpu" for CUDA, ",nvidia" for cBottle files
 pytest                       # balloongym's tests, then the simulator's own (tests/sim)
 ```
 
@@ -49,10 +52,19 @@ print(info)  # {"cost_km": ..., "score": ...}
 
 `examples/quickstart.py` flies each task and saves a picture of each.
 
+For many episodes at once, a vector environment steps the whole batch in one JAX call:
+
+```python
+envs = gym.make_vec("BalloonGym/Reach-v0", num_envs=256, vectorization_mode="vector_entry_point", wind="train")
+obs, info = envs.reset(seed=0)                                    # (256, obs_size)
+obs, reward, terminated, truncated, info = envs.step(envs.action_space.sample())
+```
+
 | argument | default | |
 |---|---|---|
-| `wind` | `"synthetic"` | or a path to an ERA5 `.npz` record (`scripts/make_record.py`), or a `balloongym.Wind` |
-| `n_balloons` | `1` | fleet tasks only |
+| `wind` | `"synthetic"` | a split (`"train"`, `"test"`, `"season"`, or `"sweep"`), a path to an ERA5 `.npz` record, or a `balloongym.Wind` |
+| `step_minutes` | the task's | time between actions: 1 to 60 for station keeping, 30 to 360 for the others |
+| `n_balloons` | `1` | a fleet sharing one belief and reward (station keeping: coverage) |
 | `sigma_ms` | `3.2` | the forecast error's size on the fleet tasks, m/s per component (3.2 is a day-old forecast) |
 | `learns` | `True` | whether the belief takes the balloons' readings |
 | `view` | `"column"` | what of the field the fleet observation shows: `"column"`, `"patch"` or `"ahead"` (DESIGN 52) |
@@ -182,6 +194,82 @@ station keeping.
 `balloongym.synthetic()` is a global field for tests and getting started. It has winds that turn with
 altitude, but it is not a model of real weather.
 
+**Any wind, for training or testing.** `wind=` takes a split, a record path, a `Wind`, a list of records (a
+pool, flown in turn) or a wind source from `balloongym.sources`. A generative model plugs in through one
+function, `sample(i)`, that returns chunk i of its weather as a `Wind` or as a record's arrays:
+
+```python
+from balloongym import sources
+
+gen = sources.Generator(lambda i: my_model.generate(seed=i))     # chunk i+1 is made while chunk i flies
+env = gym.make("BalloonGym/StationKeeping-v0", wind=gen, wind_every=64, kernel="fit")
+envs = gym.make_vec("BalloonGym/Reach-v0", num_envs=256, vectorization_mode="vector_entry_point", wind=gen)
+```
+
+`wind_every` is how many episodes fly in one chunk before the next. Every chunk needs the same grid shape.
+
+**Earth2Studio and PhysicsNeMo.** `balloongym.earth2` turns any Earth2Studio data source (`source(time,
+variable) -> DataArray`: CBottle3D, ARCO_ERA5, GFS, ...) into such a generator, with no earth2studio import in
+balloongym:
+
+```python
+from earth2studio.data import ARCO_ERA5, CBottle3D
+from balloongym import earth2
+
+gen = earth2.generator(ARCO_ERA5(), start=datetime(2022, 7, 1), chunk_hours=168, levels=earth2.MODEL_BAND)
+cbottle = CBottle3D.load_model(CBottle3D.load_default_package(), seed=0).to("cuda")
+gen = earth2.generator(cbottle, start=datetime(2010, 1, 1), chunk_hours=72, levels=earth2.CBOTTLE_LEVELS)
+```
+
+It warns when a source's frames are not related in time, as CBottle3D's are not (one independent sample per
+timestamp).
+
+**The belief's kernel.** `kernel="default"` uses the kernels fitted to ERA5; `kernel="fit"` fits the same
+kernels to the chosen wind (`balloongym.kernels`, the repo's fitting scripts on a `Wind`), so the belief is
+calibrated to that wind. The scripts take `--kernel fit` too.
+
+**Random winds.** `wind="gp"`, `"gp_ble"` or `"simplex"` is a random wind (a mean shear plus one draw of our GP,
+BLE's GP or BLE's simplex noise), the simplest environment: no download, seeded by `wind_seed`.
+`sources.random_generator("simplex")` gives a new one every chunk.
+
+**cBottle (PhysicsNeMo).** Earth2Studio's CBottleVideo, the temporally coherent cBottle sampled with PhysicsNeMo's
+diffusion solvers, is a wind source directly, as is any Earth2Studio prognostic model:
+
+```python
+from earth2studio.models.px import CBottleVideo
+video = CBottleVideo.load_model(CBottleVideo.load_default_package()).to("cuda")
+gen = earth2.prognostic_generator(video, datetime(2010, 7, 1), chunk_hours=168, levels=earth2.CBOTTLE_LEVELS)
+```
+
+Files written by cBottle's own video inference script fly too:
+
+```python
+from balloongym import cbottle
+env = gym.make("BalloonGym/Reach-v0", wind=cbottle.pool("runs/cbottle/*.nc"), wind_every=64)
+```
+
+## Cooperation
+
+A fleet's belief is cooperative by default: every balloon's readings correct every balloon's belief. `sharing="own"`
+gives each balloon its own readings only:
+
+```python
+gym.make("BalloonGym/StationKeepingFleet-v0", sharing="own")
+```
+
+The reference MPC also plans the fleet jointly or each balloon alone (`make_task(..., planning="own")`,
+`evaluate.py --sharing own --planning own`); all four combinations are in the fleet setting.
+
+## Balloon physics
+
+`physics="ble"` replaces the kinematic balloon with BLE's superpressure balloon (`balloongym.physics`): it rises by
+venting air and sinks by pumping air in with a solar-charged compressor, and BLE's safety layers can override it. It
+flies every task and every controller; observations gain battery, superpressure and day or night.
+
+```python
+gym.make("BalloonGym/StationKeeping-v0", wind="test", physics="ble")
+```
+
 ## Layout
 
 ```
@@ -189,6 +277,12 @@ balloongym/
   sim/          the simulator, copied unchanged from balloon_sim at b50295b (see sim/__init__.py)
   tasks.py      the four tasks, each a fixed set of the simulator's settings
   wind.py       records, persistence forecasts, the synthetic field
+  sources.py    where the wind comes from: one wind, a pool of records, a generator
+  earth2.py     an Earth2Studio data source (cBottle, ARCO ERA5, ...) as a generator
+  kernels.py    the belief's kernel fitted to any wind
+  cbottle.py    cBottle-video's NetCDF as wind; healpix.py puts HEALPix on the grid
+  cooperation.py  a fleet with or without the cooperative belief, planned jointly or alone
+  physics.py    BLE's balloon (physics="ble")
   env.py        FleetEnv and StationEnv: reset and step from the simulator's functions
   gym_env.py    the Gymnasium wrapper
   benchmark.py  every controller on the test launches, the normalized score, summaries
@@ -206,5 +300,4 @@ Version 0.2.
 - What's left:
   - The ERA5 records aren't bundled.
   - There are no baseline results on ERA5 yet.
-  - The physics is kinematic only (no power or day-night cycle).
-  - Station keeping is one balloon only.
+  - BLE's balloon physics is an option and is not yet checked side by side against BLE itself.

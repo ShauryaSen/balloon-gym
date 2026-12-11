@@ -110,7 +110,7 @@ def test_the_plan_pairs_training_with_evaluation_and_writes_nothing_twice():
     assert train == [j.name for j in jobs if j.phase == "learned"]
     assert len(train) == (4 + 3 + 3) * len(protocol.LEARNING_SEEDS)
     refs = [j for j in jobs if j.phase == "reference"]
-    per_launch = 2 * (5 + 3 * 7) + 3 * 3  # control and season, every reference; the fleet setting
+    per_launch = 2 * (5 + 3 * 7) + 3 + 3 * 3 + 4 * 3 + 3 + 3 * 2  # control and season; the fleet setting; MPC in 3 more modes; physics
     assert len(refs) == per_launch * protocol.TEST_SEEDS
     assert all(j.resources.gpu for j in jobs if j.phase == "train")
 

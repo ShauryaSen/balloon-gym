@@ -36,6 +36,15 @@ def read(run: Path) -> list[dict]:
     return rows
 
 
+def label(row: dict) -> str:
+    """The controller, with a fleet's cooperation mode when it is not the default (shared belief, joint planning)"""
+    mode = [w for w, default in ((row.get("sharing", "shared"), "shared"), (row.get("planning", "joint"), "joint")) if w != default]
+    if not mode:
+        return row["controller"]
+    sharing, planning = row.get("sharing", "shared"), row.get("planning", "joint")
+    return f"{row['controller']} ({sharing} belief, {'joint' if planning == 'joint' else 'own'} planning)"
+
+
 def policy_seed(row: dict) -> str:
     return Path(row["params"]).stem if row.get("params") and row["params"].endswith(".pkl") else Path(row.get("params") or "").parent.name
 
@@ -48,8 +57,8 @@ def table(rows: list[dict]) -> str:
     lines = []
     for (setting, task, n), members in sorted(by.items()):
         refs = reference.get(("control" if setting == "forecast_shift" else setting, task, n), [])
-        floor = {r["seed"]: r["value"] for r in refs if r["controller"] == "coast"}
-        mpc = {r["seed"]: r["value"] for r in refs if r["controller"] == "mpc"}
+        floor = {r["seed"]: r["value"] for r in refs if label(r) == "coast"}
+        mpc = {r["seed"]: r["value"] for r in refs if label(r) == "mpc"}
         station = task == "station_keeping"
         escape = task == "max_distance"  # its value is the distance itself, higher better
         lines += [f"\n### {setting}: {task}" + (f", {n} balloons" if n > 1 else ""),
@@ -62,8 +71,8 @@ def table(rows: list[dict]) -> str:
                   "|---|---|---|---|---|---|---|---|"]
         controllers = defaultdict(list)
         for r in members:
-            controllers[r["controller"]].append(r)
-        for name in sorted(controllers, key=lambda c: ORDER.index(c) if c in ORDER else 99):
+            controllers[label(r)].append(r)
+        for name in sorted(controllers, key=lambda c: (ORDER.index(c.split(" ")[0]) if c.split(" ")[0] in ORDER else 99, c)):
             rs = controllers[name]
             values = np.array([r["value"] for r in rs])
             s = summary(values)

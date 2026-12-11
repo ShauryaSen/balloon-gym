@@ -25,7 +25,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from balloongym import benchmark, records  # noqa: E402
+from balloongym import benchmark, kernels, records  # noqa: E402
 from balloongym.sim.qrdqn import QRConfig  # noqa: E402
 from balloongym.tasks import TASKS, make_task  # noqa: E402
 
@@ -61,6 +61,13 @@ def main() -> None:
     where.add_argument("--run", action="append", default=[], help="SETTING:WHERE, repeatable")
     ask.add_argument("--setting", default="", help="the benchmark setting these rows belong to (with --split/--wind)")
     ask.add_argument("--n-balloons", type=int, default=1)
+    ask.add_argument("--physics", choices=("kinematic", "ble"), default="kinematic", help="the balloon: kinematic or BLE's (balloongym.physics)")
+    ask.add_argument("--day-of-year", type=float, default=None, help="with --physics ble: day of the year at the record's hour 0 (default: the split's)")
+    ask.add_argument("--sharing", choices=("shared", "own"), default="shared", help="a fleet's belief: shared (cooperative) or each balloon's own")
+    ask.add_argument("--planning", choices=("joint", "own"), default="joint", help="the reference MPC: the fleet planned together or each balloon alone")
+    ask.add_argument("--kernel", choices=("default", "fit"), default="default",
+                     help="the belief's kernel: fitted to ERA5 (default) or to this wind (balloongym.kernels)")
+    ask.add_argument("--step-minutes", type=float, default=None, help="time between actions (default: the task's own)")
     ask.add_argument("--sigma", type=float, default=None, help="forecast error, m/s (fleet tasks; default 3.2)")
     ask.add_argument("--seeds", default="0-31", help="test launches: '7', '0-31' or '0,4,9'")
     ask.add_argument("--starts", choices=("spread", "zero"), default=None, help="override when launches start")
@@ -77,7 +84,10 @@ def main() -> None:
     rows = []
     for setting, place in runs:
         wind, record, starts = records.open_wind(a.task, place)
-        task = make_task(a.task, n_balloons=a.n_balloons, sigma_ms=a.sigma, starts=a.starts or starts)
+        task = make_task(a.task, n_balloons=a.n_balloons, sigma_ms=a.sigma, starts=a.starts or starts, step_minutes=a.step_minutes,
+                         sharing=a.sharing, planning=a.planning, physics=a.physics,
+                         day_of_year=a.day_of_year or records.day_of_year(place) or 181.0)
+        task = kernels.fit_task(task, wind, a.kernel, keep_sigma=a.sigma is not None)
         if spec is not None:  # the policy's network and observation, but the task's own forecast error
             spec = spec._replace(belief=task.belief)
         began = time.time()
@@ -85,7 +95,7 @@ def main() -> None:
                                     log=lambda m: print(m, flush=True))
         for i, seed in enumerate(seeds):
             rows.append({"setting": setting, "split": place, "task": a.task, "controller": a.controller, "n_balloons": a.n_balloons,
-                         "sigma": float(task.belief.sigma), "seed": seed, "record": record, "starts": task.starts,
+                         "sigma": float(task.belief.sigma), "step_minutes": task.step_minutes, "kernel": a.kernel, "sharing": a.sharing, "planning": a.planning, "physics": a.physics, "seed": seed, "record": record, "starts": task.starts,
                          "params": a.params, **{k: float(v[i]) for k, v in result.items()}})
         print(json.dumps({"setting": setting, "split": place, "task": a.task, "controller": a.controller,
                           "minutes": round((time.time() - began) / 60, 2), **benchmark.summary(result["value"])}), flush=True)

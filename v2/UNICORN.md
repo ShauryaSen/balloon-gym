@@ -36,11 +36,11 @@ cd ~/balloon-sim-bench/v2
 `check` prints a `watch` command for the smoke run. Read `runs/smoke-<date>/summary/table.md` before `submit`.
 It refuses if any smoke job left no output.
 
-`submit` prints its own `watch` command. The full run is 2,052 jobs:
+`submit` prints its own `watch` command. The full run is 2,821 jobs:
 
 | group | jobs | each |
 |---|---|---|
-| reference flights | 1,952 | 1 CPU, 8 GB, 20 to 960 min by controller |
+| reference flights | 2,720 | 1 CPU, 8 GB, 20 to 960 min by controller (a fleet mode off the default plans once per balloon) |
 | training (PPO, QR-DQN) | 50 | 1 GPU, 4 CPU, 32 GB, up to 24 h |
 | learned evaluation | 50 | 2 CPU, 16 GB, 4 h; each waits for its own training |
 | summary | 1 | after everything |
@@ -66,3 +66,21 @@ STAMP=2026-12-10-retry ./run_all.sh submit
 python scripts/submit.py --settings fleet --dry-run
 python scripts/evaluate.py --task reach --controller mpc --split sweep --seeds 0-3   # the sweeps' July 2021 records, hour 0
 ```
+
+## cBottle-video as wind (optional)
+
+cBottle-video (github.com/NVlabs/cBottle, built on PhysicsNeMo) writes temporally coherent weather as NetCDF; balloongym
+flies those files directly. In a separate environment with cBottle installed (its docs/installation.md), on a GPU node:
+
+```bash
+python scripts/inference_coarse_video.py --help     # in the cBottle clone: check the flags for your version
+```
+
+Then, from this folder, with `pip install -e ".[nvidia]"`:
+
+```python
+from balloongym import cbottle
+wind = cbottle.pool("/share/dean/rs2656/cbottle-video/*.nc")   # every file, flown in turn
+```
+
+cBottle's u and v near the band are 200 and 50 hPa only (DESIGN 9.8).

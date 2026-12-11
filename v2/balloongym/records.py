@@ -30,6 +30,17 @@ HISTORY_HOURS = 24.0  # a persistence forecast needs the truth this long before 
 MARGIN_HOURS = 12.0  # kept free after the episode: the reference MPC looks up to 12 h past its last step
 
 
+def day_of_year(where: str) -> float | None:
+    """The day of the year at a split's record's hour 0 (00 UTC on the day before its month), for the sun under
+    physics="ble"; None for anything else"""
+    import datetime as dt
+
+    if where not in PERIODS:
+        return None
+    first = dt.date.fromisoformat(PERIODS[where] + "-01") - dt.timedelta(days=1)
+    return float(first.timetuple().tm_yday)
+
+
 def root() -> Path:
     return Path(os.environ.get("BALLOONGYM_RECORDS", Path.home() / "balloon-records")).expanduser()
 

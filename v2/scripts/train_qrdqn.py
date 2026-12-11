@@ -16,7 +16,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from balloongym import records  # noqa: E402
+from balloongym import kernels, records  # noqa: E402
 from balloongym.sim.qrdqn import QRConfig  # noqa: E402
 from balloongym.tasks import make_task  # noqa: E402
 from balloongym.train import train_qrdqn  # noqa: E402
@@ -28,6 +28,9 @@ def main() -> None:
     where.add_argument("--split", help="train (the default for benchmark runs), test, season or sweep")
     where.add_argument("--wind", help="'synthetic' or a record .npz (default synthetic)")
     ask.add_argument("--seed", type=int, default=0)
+    ask.add_argument("--kernel", choices=("default", "fit"), default="default",
+                     help="the belief's kernel: fitted to ERA5 (default) or to this wind (balloongym.kernels)")
+    ask.add_argument("--step-minutes", type=float, default=None, help="time between actions (default: the task's own)")
     ask.add_argument("--steps", type=int, default=200_000)
     ask.add_argument("--eval-every", type=int, default=5000)
     ask.add_argument("--set", action="append", default=[], help="a QRConfig field=value")
@@ -37,7 +40,8 @@ def main() -> None:
     c = base._replace(**{k: type(getattr(base, k))(float(v) if type(getattr(base, k)) is float else int(float(v)))
                          for k, v in (s.split("=") for s in a.set)})
     wind, source, starts = records.open_wind("station_keeping", a.split or a.wind or "synthetic")
-    params, curve = train_qrdqn(make_task("station_keeping", starts=starts), wind, c, seed=a.seed, steps=a.steps, eval_every=a.eval_every)
+    task = kernels.fit_task(make_task("station_keeping", starts=starts, step_minutes=a.step_minutes), wind, a.kernel)
+    params, curve = train_qrdqn(task, wind, c, seed=a.seed, steps=a.steps, eval_every=a.eval_every)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     np.savez(out / "params_best.npz", **{f"{i}_{j}": x for i, layer in enumerate(params) for j, x in enumerate(layer)})

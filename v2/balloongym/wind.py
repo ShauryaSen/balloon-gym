@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
-from balloongym.sim.wind import WindField, load_record, wind_at
+from balloongym.sim.wind import WindField, is_global, load_record, wind_at
 
-__all__ = ["Wind", "WindField", "load", "persistence", "synthetic", "wind_at"]
+__all__ = ["RANDOM", "Wind", "WindField", "from_arrays", "load", "persistence", "random_field", "synthetic", "wind_at"]
 
 
 class Wind(NamedTuple):
@@ -36,6 +37,28 @@ def load(path: str) -> Wind:
     truth = load_record(path)
     earlier = load_record(path, "forecast_") if "forecast_u" in np.load(path).files else persistence(truth)
     return Wind(truth, earlier)
+
+
+def from_arrays(arrays) -> Wind:
+    """A Wind from a record's arrays in memory (a dict with a record's keys, or an np.load result), read exactly as
+    `load` reads the file: every axis made ascending, the seam column added to a global field, and the record's own
+    forecast if it carries forecast_u and forecast_v, else persistence. What a generator's adapter returns."""
+
+    def field(prefix: str) -> WindField:
+        uv = np.stack([np.asarray(arrays[f"{prefix}u"]), np.asarray(arrays[f"{prefix}v"])], axis=-1)
+        axes = [np.asarray(arrays[k]) for k in ("hours", "altitude_km", "latitude", "longitude")]
+        for i, coordinate in enumerate(axes):
+            if coordinate[0] > coordinate[-1]:
+                axes[i] = coordinate[::-1]
+                uv = np.flip(uv, axis=i)
+        hours, altitude_km, lat, lon = axes
+        if is_global(lon):
+            lon = np.append(lon, lon[0] + 360.0)
+            uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
+        return WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (hours, altitude_km, lat, lon, uv)))
+
+    truth = field("")
+    return Wind(truth, field("forecast_") if "forecast_u" in arrays else persistence(truth))
 
 
 def synthetic(
@@ -81,4 +104,55 @@ def synthetic(
     lo = np.append(lo, 360.0)  # the seam column, as load_record adds to a global record
     uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
     truth = WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (t, alt, la, lo, uv)))
+    return Wind(truth, persistence(truth))
+
+
+RANDOM = {"gp": "gp_fitted", "gp_ble": "gp_ble", "simplex": "simplex"}
+"""The random baseline winds (random_field), each named for the simulator's field it draws (sim.degrade):
+gp       our Gaussian process, the kernel fitted to a day-old forecast's error on ERA5 (BeliefConfig: Matern 5/2 over
+         544 km and 1.3 km, Matern 3/2 over 9.1 h)
+gp_ble   BLE's Gaussian process prior (Matern 1/2 over 357 km east and north, 326 Pa, 9.6 h)
+simplex  BLE's simplex noise (OpenSimplex harmonics with BLE's weights and spacings)"""
+
+
+def random_field(
+    kind: str = "gp",
+    seed: int = 0,
+    hours: float = 240.0,
+    step_hours: float = 3.0,
+    levels: int = 10,
+    altitude_km: tuple[float, float] = (14.3, 20.2),
+    lat: tuple[float, float] = (-60.0, 60.0),
+    resolution_deg: float = 2.5,
+    variability_ms: float = 6.0,
+    mean: str = "shear",
+    **kernel,
+) -> Wind:
+    """A random wind, the simplest environment the benchmark offers: a mean profile plus one draw of a random
+    field (RANDOM), at RMS variability_ms per component. Deterministic in `seed`. Not weather: no fronts, no jets,
+    no seasons, but smooth in space, altitude and time at the chosen kernel's lengths, so a balloon can steer in it.
+
+    mean     "shear": synthetic()'s, westerly at the bottom of the band turning easterly at the top, weaker toward
+             the poles, so the choice of altitude matters; "zero": the random field alone
+    kernel   for kind="gp", BeliefConfig fields to change, e.g. horizontal_km=1000, hours=24
+    Its forecast is persistence, the field 24 h earlier (the first day holds the first frame)."""
+    from balloongym.sim import degrade
+    from balloongym.sim.config import BeliefConfig
+
+    if kind not in RANDOM:
+        raise ValueError(f"kind is one of {sorted(RANDOM)}, not {kind!r}")
+    if mean not in ("shear", "zero"):
+        raise ValueError("mean is 'shear' or 'zero'")
+    t = np.arange(0.0, hours + 1e-6, step_hours)
+    alt = np.linspace(*altitude_km, levels)
+    la = np.arange(lat[0], lat[1] + 1e-6, resolution_deg)
+    lo = np.arange(0.0, 360.0, resolution_deg)
+    uv = np.zeros((t.size, alt.size, la.size, lo.size, 2), np.float32)
+    if mean == "shear":
+        s = (alt - alt[0]) / (alt[-1] - alt[0])
+        uv[..., 0] += ((12.0 - 22.0 * s)[:, None] * np.cos(np.radians(la))[None, :])[None, :, :, None]
+    grid = WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (t, alt, la, lo, uv)))
+    drawn = degrade.error_model(RANDOM[kind], grid, jax.random.key(seed), BeliefConfig(**kernel), variability_ms, lat)
+    uv = jnp.concatenate([drawn.uv, drawn.uv[:, :, :, :1]], axis=3)  # the seam column, after drawing on 0 to 360
+    truth = drawn._replace(lon=jnp.append(drawn.lon, 360.0).astype(jnp.float32), uv=uv)
     return Wind(truth, persistence(truth))
