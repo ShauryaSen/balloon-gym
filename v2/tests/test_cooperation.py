@@ -1,16 +1,18 @@
 """A fleet with and without the cooperative belief, and planned jointly or balloon by balloon."""
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from balloongym import benchmark
+from balloongym import benchmark, cooperation
 from balloongym import wind as winds
 from balloongym.cooperation import fleet_mpc, ppo_controller
 from balloongym.env import FleetEnv, StationEnv, StationFleetEnv, draw_mission_for
 from balloongym.sim import fleet, rl, station_env
-from balloongym.sim.belief import GPBelief, forecast
+from balloongym.sim.belief import GPBelief, KernelBelief, forecast
 from balloongym.sim.cells import keys
 from balloongym.sim.config import RLConfig
 from balloongym.sim.dynamics import State
@@ -97,7 +99,33 @@ def test_station_fleet_own_belief_is_each_balloon_alone(wind):
     assert s.count.shape == (2,)
 
 
-@pytest.mark.parametrize("sharing,planning", [("shared", "own"), ("own", "joint"), ("own", "own")])
+@pytest.mark.parametrize("n,planning", [(1, "joint"), (2, "joint"), (4, "own")])
+def test_shared_station_mpc_keeps_each_balloon_at_every_sixth_move(wind, monkeypatch, n, planning):
+    """Encode (move, balloon) into readings and inspect exactly what reaches the correction."""
+    task = make_task("station_keeping", n_balloons=n, planning=planning, n_moves=13)
+    mission = draw_mission_for(task, wind.truth, 0)
+    key = jax.random.key(0)
+    observations = []
+
+    def capture(self, key, count, readings):
+        kept = self._thinned(readings)
+        observations.append(np.asarray(kept.uv[:int(kept.count)]))
+        return self.mean
+
+    # Replan on each step without running the optimizer.
+    monkeypatch.setattr(KernelBelief, "winds", capture)
+    monkeypatch.setattr(fleet if planning == "joint" else cooperation, "plan", lambda *args: args[7])
+    planner = dataclasses.replace(task.planner, replan_every=1)
+    controller = benchmark._controller(dataclasses.replace(task, planner=planner), wind, "mpc", mission, key)
+    memory = controller.begin(key, mission.starts)
+    for move in range(8):
+        uv = jnp.array([[move, i] for i in range(n)], dtype=float)
+        _, memory = controller.act(memory, key, mission.starts, jnp.array(move), uv)
+        want = [[step, i] for step in range(0, move + 1, 6) for i in range(n)]
+        np.testing.assert_array_equal(observations[-1], want)
+
+
+@pytest.mark.parametrize("sharing,planning", [("shared", "joint"), ("shared", "own"), ("own", "joint"), ("own", "own")])
 def test_every_mode_of_the_reference_mpc_flies(wind, sharing, planning):
     task = _reach(2, sharing, planning, moves=4)
     out = benchmark.evaluate(task, wind, "mpc", seeds=[0])

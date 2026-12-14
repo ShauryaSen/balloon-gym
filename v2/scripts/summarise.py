@@ -4,14 +4,12 @@
 
 Writes into runs/<stamp>/summary/:
     rows.jsonl    every row of the run in one file (the one to commit)
-    table.md      per setting and task: each controller's mean, IQM and 95% interval of its value, the task's own
-                  score, and the normalized score (agent - coast) / (MPC - coast) on the same launches
+    table.md      each controller's raw mean, IQM, 95% interval, task score and per-policy-seed breakdown
     curves.png    every policy's training curve (look at these before reading anything into a ranking)
 and prints table.md.
 
-value: time within 50 km (TWR50) for station keeping, minus the summed cost (km) for the fleet tasks; higher is
-better. A learned controller's row pools its policy seeds; the per-seed means are listed beside it. The
-forecast-shift setting is scored against the control setting's coast and MPC (the same test launches).
+Station keeping reports TWR50. Travel tasks report summed km (lower is better except for max_distance).
+A learned controller's row pools policy seeds and reports the spread of per-seed means separately.
 """
 
 import json
@@ -53,12 +51,8 @@ def table(rows: list[dict]) -> str:
     by = defaultdict(list)
     for r in rows:
         by[(r["setting"], r["task"], r["n_balloons"])].append(r)
-    reference = {k: v for k, v in by.items()}
     lines = []
     for (setting, task, n), members in sorted(by.items()):
-        refs = reference.get(("control" if setting == "forecast_shift" else setting, task, n), [])
-        floor = {r["seed"]: r["value"] for r in refs if label(r) == "coast"}
-        mpc = {r["seed"]: r["value"] for r in refs if label(r) == "mpc"}
         station = task == "station_keeping"
         escape = task == "max_distance"  # its value is the distance itself, higher better
         lines += [f"\n### {setting}: {task}" + (f", {n} balloons" if n > 1 else ""),
@@ -67,8 +61,8 @@ def table(rows: list[dict]) -> str:
                   "| controller | launches | " + ("TWR50 mean | IQM | 95% interval" if station else
                                                    "summed distance from launch (km) mean | IQM | 95% interval" if escape else
                                                    "cost (km) mean | IQM | 95% interval")
-                  + " | task score | normalized | per policy seed |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  + " | task score | per policy seed (sd) |",
+                  "|---|---|---|---|---|---|---|"]
         controllers = defaultdict(list)
         for r in members:
             controllers[label(r)].append(r)
@@ -81,19 +75,16 @@ def table(rows: list[dict]) -> str:
             shown = f"{sign * s['mean']:,.3f} | {sign * s['iqm']:,.3f} | {lo:,.3f} to {hi:,.3f}" if station else \
                 f"{sign * s['mean']:,.0f} | {sign * s['iqm']:,.0f} | {lo:,.0f} to {hi:,.0f}"
             score = np.mean([r["score"] for r in rs])
-            normalized = ""
-            common = [r for r in rs if r["seed"] in floor and r["seed"] in mpc]
-            if common:
-                a = np.mean([r["value"] for r in common])
-                f = np.mean([floor[r["seed"]] for r in common])
-                m = np.mean([mpc[r["seed"]] for r in common])
-                normalized = f"{(a - f) / (m - f):.2f}" if abs(m - f) > 1e-9 else "n/a"
             seeds = defaultdict(list)
             for r in rs:
                 if r.get("params"):
                     seeds[policy_seed(r)].append(r["value"])
-            per_seed = ", ".join(f"{sign * np.mean(v):,.3f}" if station else f"{sign * np.mean(v):,.0f}" for _, v in sorted(seeds.items()))
-            lines.append(f"| {name} | {len(rs)} | {shown} | {score:.3f} | {normalized} | {per_seed} |")
+            fmt = ",.3f" if station else ",.0f"
+            means = [sign * np.mean(v) for _, v in sorted(seeds.items())]
+            per_seed = ", ".join(format(m, fmt) for m in means)
+            if len(means) > 1:
+                per_seed += f" (sd {np.std(means, ddof=1):{fmt}})"
+            lines.append(f"| {name} | {len(rs)} | {shown} | {score:.3f} | {per_seed} |")
     return "\n".join(lines)
 
 

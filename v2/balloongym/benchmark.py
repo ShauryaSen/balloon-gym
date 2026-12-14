@@ -4,7 +4,7 @@
     coast = benchmark.evaluate(task, wind, "coast")
     mpc = benchmark.evaluate(task, wind, "mpc")
     mine = benchmark.evaluate(task, wind, "ppo", params=params)
-    benchmark.normalized(mine, coast, mpc)          # 0 = coast, 1 = MPC
+    benchmark.summary(mine["value"])                # mean, IQM, 95% bootstrap interval
 
 Controllers (balloongym.sim.fleet unless noted):
 
@@ -24,9 +24,8 @@ Each launch uses the sweeps' keys for its seed (balloongym.sim.cells.keys) and s
 the record (balloongym.records.start_hours), so launch, start, forecast error and flight are the same for every
 controller. With starts="zero" every launch is at hour 0, as the sweeps, and results compare with their rows.
 
-`value`: what the benchmark ranks on, higher better: time within 50 km for station keeping, minus the summed
-cost (km) for the fleet tasks. The normalized score is (agent - coast) / (reference - coast) on it, a ratio of
-means over the launches (as balloongym.sim.fidelity.score).
+The benchmark ranks controllers by raw `value` (higher is better). Station keeping uses the fraction of time
+within 50 km (TWR50), and travel tasks use minus the summed cost (km).
 """
 
 from __future__ import annotations
@@ -131,12 +130,6 @@ def _evaluate_qrdqn(task: Task, wind: Wind, params, seeds, c: qrdqn.QRConfig) ->
     twr = np.asarray(qrdqn.evaluate(jax.tree.map(jnp.asarray, params), c, env.config, wind.truth, wind.earlier, m))
     seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
     return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds}
-
-
-def normalized(agent: dict, floor: dict, reference: dict) -> float:
-    """(agent - floor) / (reference - floor) on the mean value: 0 is the floor (coast), 1 the reference (MPC)"""
-    a, f, r = (float(np.mean(x["value"])) for x in (agent, floor, reference))
-    return (a - f) / (r - f)
 
 
 def summary(values: np.ndarray, n_boot: int = 2000, seed: int = 0) -> dict[str, float]:

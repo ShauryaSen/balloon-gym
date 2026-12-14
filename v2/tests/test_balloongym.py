@@ -119,7 +119,7 @@ def test_benchmark_runs_and_mpc_beats_coast_on_max_distance(wind):
     coast = benchmark.evaluate(task, wind, "coast", seeds=range(3))
     mpc = benchmark.evaluate(task, wind, "mpc_truth", seeds=range(3))
     assert np.mean(mpc["value"]) > np.mean(coast["value"])
-    assert benchmark.normalized(mpc, coast, mpc) == pytest.approx(1.0)
+    np.testing.assert_array_equal(mpc["value"], -mpc["cost_km"])
 
 
 def test_ppo_trains_and_is_scored(wind):
@@ -136,8 +136,24 @@ def test_qrdqn_trains_and_is_scored(wind):
     params, curve = train_qrdqn(task, wind, c, steps=20, chunk=10, eval_every=20, train_missions=4, log=lambda *_: None)
     out = benchmark.evaluate(task, wind, "qrdqn", seeds=range(2), params=params, qr_config=c)
     assert "validation_twr50" in curve[-1] and np.all((out["score"] >= 0) & (out["score"] <= 1))
+    np.testing.assert_array_equal(out["value"], out["score"])
 
 
 def test_summary():
     s = benchmark.summary(np.arange(20.0))
     assert s["low"] < s["mean"] < s["high"] and s["iqm"] == pytest.approx(9.5)
+
+
+def test_station_table_reports_raw_scores_and_seed_spread():
+    from scripts.summarise import table
+
+    def row(name, value, **extra):
+        return dict(setting="fleet", task="station_keeping", n_balloons=2, split="test", seed=0,
+                    controller=name, value=value, score=value, **extra)
+
+    text = table([row("coast", 0.1), row("mpc", 0.4), row("mpc", 0.2, sharing="own"),
+                  row("qrdqn", 0.2, params="seed1/params.npz"), row("qrdqn", 0.4, params="seed2/params.npz")])
+    assert "TWR50 mean" in text and "normalized" not in text
+    assert "| mpc | 1 | 0.400 |" in text
+    assert "| mpc (own belief, joint planning) | 1 | 0.200 |" in text
+    assert "| qrdqn | 2 | 0.300 |" in text and "0.200, 0.400 (sd 0.141)" in text

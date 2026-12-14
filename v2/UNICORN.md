@@ -45,7 +45,7 @@ It refuses if any smoke job left no output.
 | learned evaluation | 50 | 2 CPU, 16 GB, 4 h; each waits for its own training |
 | summary | 1 | after everything |
 
-Results: `runs/<date>/summary/table.md` (normalized scores per setting and task), `curves.png` (look at
+Results: `runs/<date>/summary/table.md` (TWR50 or summed km by setting and task), `curves.png` (look at
 these before trusting a ranking), `rows.jsonl` (every row, the one file to commit).
 
 ## When something fails

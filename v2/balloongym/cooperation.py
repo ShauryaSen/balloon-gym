@@ -31,7 +31,7 @@ from typing import Any, NamedTuple
 import jax
 import jax.numpy as jnp
 
-from balloongym.sim.belief import Readings
+from balloongym.sim.belief import KernelBelief, Readings
 from balloongym.sim.config import BalloonConfig, PlannerConfig
 from balloongym.sim.controllers import Controller
 from balloongym.sim.dynamics import State
@@ -62,15 +62,35 @@ class Memory(NamedTuple):
     visited: jax.Array  # (K,)
 
 
+class _SharedStationBelief(NamedTuple):
+    """Keep each balloon's reading on the same moves before correcting the forecast."""
+
+    kernel: KernelBelief
+    n_balloons: int
+
+    def winds(self, key: jax.Array, n: int, readings: Readings):
+        # Both planners append a complete group per move. Striding over individual
+        # rows would silently discard balloon 1 in a two-balloon fleet at stride 6.
+        size = self.n_balloons
+        starts = jnp.arange(0, readings.lat.shape[0], size * self.kernel.thin)
+        indices = (starts[:, None] + jnp.arange(size)).ravel()
+        selected = Readings(*(a[indices] for a in readings[:-1]), count=jnp.sum(indices < readings.count))
+        return self.kernel._replace(thin=1).winds(key, n, selected)
+
+
 def fleet_mpc(balloon: BalloonConfig, planner: PlannerConfig, belief: Any, objective: str, mission: Mission, n_winds: int,
               n_moves: int, radius_km: float, learns: bool = True, sharing: str = "shared", planning: str = "joint") -> Controller:
     """The reference MPC for a fleet in any of the four modes; "shared"/"joint" is fleet.mpc itself"""
     if sharing not in BELIEFS or planning not in PLANNING:
         raise ValueError(f"belief is one of {BELIEFS} and planning one of {PLANNING}")
-    if sharing == "shared" and planning == "joint":
-        return mpc(balloon, planner, belief, objective, mission, n_winds, n_moves, radius_km, learns)
     n, k = mission.starts.lat.shape[0], mission.targets_lat.shape[0]
     own = sharing == "own"
+    if not own and n > 1 and isinstance(belief, KernelBelief):
+        belief = _SharedStationBelief(belief, n)
+    # With a single balloon there is nothing to share or coordinate. Use the
+    # same key for candidate plans in every mode, without a second random split.
+    if n == 1 or (not own and planning == "joint"):
+        return mpc(balloon, planner, belief, objective, mission, n_winds, n_moves, radius_km, learns)
 
     def begin(key: jax.Array, state: State) -> Memory:
         readings = stacked_readings(n, n_moves) if own else Readings.empty(n_moves * n)

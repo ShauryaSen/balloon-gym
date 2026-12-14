@@ -70,7 +70,9 @@ balloons hold one station: it counts as held while any balloon is within 50 km. 
 fleet station objective (`fleet.fleet_cost`, `covered_fraction`), so the env's score is the number `fleet.fly`
 gives any controller (tested, coasting). Each balloon acts and moves as `station_env` moves one; every balloon's
 readings go into one shared buffer of station_env's span per balloon, so each belief is corrected by the whole
-fleet's readings. The shared reward is BLE's, for the balloon nearest the station. Each balloon's observation is
+fleet's readings. For shared station MPC, the planner uses every sixth move's complete set
+of measurements from all balloons. At the default step that gives one reading per balloon every 18 min.
+The shared reward is BLE's, for the balloon nearest the station. Each balloon's observation is
 `station_env.observe` for it, then two numbers: the nearest other balloon's distance to the station (squashed as
 BLE squashes distance) and whether some other balloon is already within the radius. The balloons start on the
 simulator's 150 km ring about the station (`TaskConfig.spread_km`). References: coast, greedy and MPC through
@@ -250,11 +252,9 @@ Learned policies are flown the same way, PPO through `rl.controller` and QR-DQN 
 
 **7.3 `value`, higher better:** TWR50, or −summed cost.
 
-**7.4 Normalized score = (agent − coast) / (MPC − coast), as a ratio of means over launches.**
-- Why coast: on station keeping the fixed-plan-to-hindsight gap is about zero (DESIGN 53). A per-launch ratio
-  has near-zero denominators (DESIGN 55).
-- Why MPC as 1: it is the strongest controller every task has. Hindsight is reported as the ceiling where it
-  runs.
+**7.4 Report raw values.** For station keeping, a TWR50 of 0.25 means 12 hours within 50 km during a
+48-hour flight. Travel tasks report distances in kilometres. Show coast, MPC and other controllers in the
+same units, with the mean, IQM, 95% bootstrap interval and spread across policy seeds where available.
 
 **7.5 `summary` gives the mean, IQM and a 95% bootstrap interval.** IQM follows Agarwal et al. 2021, the
 field's default for RL results (assumed).

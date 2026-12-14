@@ -11,6 +11,13 @@ code.
 
 ## Tasks
 
+The benchmark focuses on station keeping, fleet area coverage and targeted observation. Station keeping is
+implemented. A station-keeping fleet guards **one point**. Area coverage will measure how much of a region
+the fleet covers over time. Targeted observation will count visits to designated sites. Both are planned.
+
+The table lists the environments you can run today. Reach, MaxDistance and Waypoints remain available for
+earlier experiments. Point-to-point navigation (Reach) is on hold for the benchmark.
+
 | ID | task | step | score |
 |---|---|---|---|
 | `BalloonGym/StationKeeping-v0` | stay within 50 km of a point for 2 days | 3 min, up/stay/down | time within 50 km (TWR50) |
@@ -19,7 +26,7 @@ code.
 | `BalloonGym/Waypoints-v0` | visit three points in a 2,000 km downwind chain | 3 h | summed distance to unvisited points (km) |
 
 Each has a `Fleet-v0` version (`StationKeepingFleet-v0`, `ReachFleet-v0`, ...) with four balloons sharing one
-belief and one reward. Fleet station keeping is coverage: the station is held while any balloon is within 50 km.
+belief and one reward. In fleet station keeping the station is held while any balloon is within 50 km.
 
 Every task takes `step_minutes`, the time between actions. The defaults are 3 min for station keeping and 3 h for
 the others; 30 or 60 min works for all four. The episode, climb rate and reference MPC keep their lengths in hours.
@@ -106,10 +113,10 @@ balloons measure.
 ```python
 from balloongym import benchmark, make_task, synthetic
 
-task, wind = make_task("reach"), synthetic()
+task, wind = make_task("station_keeping"), synthetic()
 coast = benchmark.evaluate(task, wind, "coast")       # the 32 test launches
 mpc = benchmark.evaluate(task, wind, "mpc")
-benchmark.normalized(mpc, coast, mpc)                 # 0 = coast, 1 = MPC
+benchmark.summary(coast["value"])
 benchmark.summary(mpc["value"])                       # mean, IQM, 95% bootstrap interval
 ```
 
@@ -128,8 +135,10 @@ error and flight are the same for every controller, and results compare with the
 | `ppo` | a trained PPO policy (`train_ppo`) |
 | `qrdqn` | a trained QR-DQN policy (`train_qrdqn`, station keeping) |
 
-`value` is what the benchmark ranks on, higher better: TWR50 for station keeping, minus the summed cost (km)
-for the fleet tasks.
+Higher raw `value` ranks first. For station keeping, TWR50 is the fraction of time
+within 50 km. A fleet holds the station while at least one balloon is inside. For travel tasks the value
+is minus the summed cost (km). The summary table also reports each trained policy seed's mean and the
+standard deviation across seeds.
 
 ## Wind records and splits
 
@@ -285,7 +294,7 @@ balloongym/
   physics.py    BLE's balloon (physics="ble")
   env.py        FleetEnv and StationEnv: reset and step from the simulator's functions
   gym_env.py    the Gymnasium wrapper
-  benchmark.py  every controller on the test launches, the normalized score, summaries
+  benchmark.py  every controller on the test launches, summaries of the raw value
   train.py      PPO and QR-DQN
   render.py     a picture of an episode
 scripts/        evaluate.py, train_ppo.py, train_qrdqn.py
