@@ -204,14 +204,17 @@ class Learner(NamedTuple):
     updates: jax.Array
 
 
-def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, train: Missions):
-    """The jitted pieces of training: start(key) and run(carry, key, steps)"""
+def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, train: Missions, *, dynamic=False):
+    """Return start(key) and run(carry, key, steps). With dynamic=True the caller also
+    supplies the record and missions at runtime and can refresh episodes between records.
+    The records must share the same altitude grid, episode length and observation size.
+    """
     n_obs = env.obs_size(truth.altitude_km.shape[0])
     optimizer = optax.adam(c.learning_rate, eps=c.adam_eps)
     band_pa = (float(pressure_pa(truth.altitude_km[-1])), float(pressure_pa(truth.altitude_km[0])))
-    n_missions = train.station_lat.shape[0]
 
-    def new_episode(key):
+    def new_episode(key, forecast, train):
+        n_missions = train.station_lat.shape[0]
         k1, k2 = jax.random.split(key)
         start, slat, slon = _pick(train, jax.random.randint(k1, (), 0, n_missions))
         s = env.reset(config, start, slat, slon)
@@ -238,20 +241,24 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
         replay = replay._replace(priority=replay.priority.at[t, e].set(new_priority), max_priority=jnp.maximum(replay.max_priority, jnp.max(new_priority)))
         return Learner(params, target, opt, n), replay, value
 
-    def start(key):
+    def episodes_for(key, forecast, train):
+        launch = functools.partial(new_episode, forecast=forecast, train=train)
+        return jax.vmap(launch)(jax.random.split(key, c.envs))
+
+    def start(key, forecast=forecast, train=train):
         k1, k2 = jax.random.split(key)
         params = init_params(k1, n_obs, c)
-        episodes = jax.vmap(new_episode)(jax.random.split(k2, c.envs))
+        episodes = episodes_for(k2, forecast, train)
         return (Learner(params, params, optimizer.init(params), jnp.array(0)), replay_init(c, n_obs), episodes, jnp.zeros(c.envs), jnp.array(0.0))
 
-    def vector_step(carry, key):
+    def vector_step(carry, key, truth, forecast, train):
         learner, replay, (s, obs, x), returns, last_loss = carry
         k_walk, k_reset, k_upd = jax.random.split(key, 3)
         policy = act(learner.params, obs, c)
         x, action = jax.vmap(lambda k, xi, a, al: explorer_step(k, xi, c, al, a))(jax.random.split(k_walk, c.envs), x, policy, s.balloon.altitude_km)
         s2, obs2, reward, done = jax.vmap(lambda si, ai: env.env_step(config, truth, forecast, si, ai))(s, action)
         replay = replay_add(replay, obs, action, reward, obs2, done)
-        fresh = jax.vmap(new_episode)(jax.random.split(k_reset, c.envs))
+        fresh = episodes_for(k_reset, forecast, train)
         keep = lambda new, old: jax.tree.map(lambda n, o: jnp.where(done.reshape((-1,) + (1,) * (n.ndim - 1)), n, o), new, old)
         s, obs, x = keep(fresh, (s2, obs2, x))
         returns = returns + reward
@@ -273,9 +280,12 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
         return (learner, replay, (s, obs, x), returns, last_loss), (jnp.mean(reward), last_loss)
 
     @functools.partial(jax.jit, static_argnums=2, donate_argnums=0)
-    def run(carry, key, steps: int):
-        return jax.lax.scan(vector_step, carry, jax.random.split(key, steps))
+    def run(carry, key, steps: int, truth=truth, forecast=forecast, train=train):
+        step = functools.partial(vector_step, truth=truth, forecast=forecast, train=train)
+        return jax.lax.scan(step, carry, jax.random.split(key, steps))
 
+    if dynamic:
+        return jax.jit(start), run, jax.jit(episodes_for)
     return jax.jit(start), run
 
 

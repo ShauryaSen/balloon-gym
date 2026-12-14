@@ -1,0 +1,123 @@
+{
+  "source": "era5_train",
+  "grid_deg": 1,
+  "step_hours": 6,
+  "altitude_km": [
+    20.22207672829644,
+    19.827666921358873,
+    19.443276113395306,
+    19.068086934048548,
+    18.701015027713886,
+    18.341033831220678,
+    17.98717060591645,
+    17.638563651680663,
+    17.294326365629008,
+    16.95362174444498,
+    16.61588114452513,
+    16.280921160418394,
+    15.94867465709262,
+    15.619116838346566,
+    15.292272876314527,
+    14.968089003877695,
+    14.646551303109675,
+    14.327628587360246
+  ],
+  "segments": [
+    {
+      "file": "era5_tropics_2019-01_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-01",
+      "start_time": "2019-01-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-02_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-02",
+      "start_time": "2019-02-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-03_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-03",
+      "start_time": "2019-03-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-04_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-04",
+      "start_time": "2019-04-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-05_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-05",
+      "start_time": "2019-05-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-06_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-06",
+      "start_time": "2019-06-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-07_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-07",
+      "start_time": "2019-07-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-08_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-08",
+      "start_time": "2019-08-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-09_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-09",
+      "start_time": "2019-09-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-10_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-10",
+      "start_time": "2019-10-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-11_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-11",
+      "start_time": "2019-11-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    },
+    {
+      "file": "era5_tropics_2019-12_l18_6h.npz",
+      "year": 2019,
+      "month": "2019-12",
+      "start_time": "2019-12-16T00:00:00",
+      "launch_seeds": [],
+      "start_hours": []
+    }
+  ]
+}

@@ -12,8 +12,8 @@ code.
 ## Tasks
 
 The benchmark focuses on station keeping, fleet area coverage and targeted observation. Station keeping is
-implemented. A station-keeping fleet guards **one point**. Area coverage will measure how much of a region
-the fleet covers over time. Targeted observation will count visits to designated sites. Both are planned.
+implemented. A station-keeping fleet guards **one point**. Area coverage measures how much of a region
+the fleet covers over time. Targeted observation counts visits during specified time windows. Both run in the [fleet pilot](MISSIONS.md).
 
 The table lists the environments you can run today. Reach, MaxDistance and Waypoints remain available for
 earlier experiments. Point-to-point navigation (Reach) is on hold for the benchmark.

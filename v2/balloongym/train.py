@@ -79,3 +79,97 @@ def train_qrdqn(task: Task, wind: Wind, config: QRConfig = QRConfig(), seed: int
         curve.append(row)
         log(row)
     return best_params, curve
+
+
+def transfer_seeds(offset: int, count: int, records: int) -> list[list[int]]:
+    """A nonempty, disjoint seed range per record, in the order given."""
+    if not 0 < records <= count:
+        raise ValueError("need at least one mission per record")
+    return [group.tolist() for group in np.array_split(np.arange(offset, offset + count), records)]
+
+
+def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: int, steps: int, chunk: int = 40,
+                   eval_every: int = 5000, train_missions: int = 2048, valid_missions: int = 128,
+                   sigma_ms: float = 3.2, log=print, checkpoint=None) -> tuple[list, list[dict]]:
+    """Single-balloon station keeping with an independent weather panel for model selection.
+
+    Training and validation are sequences of Wind objects. Only the active training record
+    participates in a step. Change records at episode boundaries, never between a launch and
+    its landing. A full shuffled cycle visits every training window once. Keep the learner,
+    target network, optimizer and replay across windows. Save weights via checkpoint(name,
+    params) on validation improvement and at the final step. The caller checks record dates.
+    """
+    if (task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic"
+            or task.sharing != "shared" or task.starts != "spread"):
+        raise ValueError("transfer requires a single kinematic station balloon with spread starts")
+    if min(steps, chunk, eval_every) <= 0 or train_missions > VALIDATION_SEED_OFFSET - TRAIN_SEED_OFFSET:
+        raise ValueError("invalid training budget or overlapping mission seeds")
+    config = qr_for_step(config, task.step_minutes)
+    train_groups = transfer_seeds(TRAIN_SEED_OFFSET, train_missions, len(training))
+    valid_groups = transfer_seeds(VALIDATION_SEED_OFFSET, valid_missions, len(validation))
+    anchor = training[0]
+    levels = np.asarray(anchor.truth.altitude_km)
+    # The correction must not use the error scale of a future validation or test window.
+    if not np.isfinite(sigma_ms) or sigma_ms <= 0:
+        raise ValueError("sigma_ms must be positive and finite")
+    env = StationEnv.build(task, anchor).config._replace(sigma=sigma_ms)
+
+    def prepare(wind, seeds):
+        if not np.array_equal(levels, np.asarray(wind.truth.altitude_km)):
+            raise ValueError("every training and validation record must share the altitude grid")
+        if float(wind.truth.hours[-1] - wind.truth.hours[0]) < task.episode_hours + 36:
+            raise ValueError("each record needs 24h history, the episode and 12h margin")
+        return missions_for(task, wind, seeds)
+
+    train_cases = [prepare(wind, seeds) for wind, seeds in zip(training, train_groups)]
+    valid_cases = [prepare(wind, seeds) for wind, seeds in zip(validation, valid_groups)]
+    start, run, reset = qrdqn.make(config, env, anchor.truth, anchor.earlier, train_cases[0], dynamic=True)
+
+    @jax.jit
+    def score(params, wind, missions):
+        return qrdqn.evaluate(params, config, env, wind.truth, wind.earlier, missions)
+
+    rng = np.random.default_rng([seed, 0xCAFE])
+    order = []
+    key = jax.random.key(seed)
+    curve, best, best_params = [], -1.0, None
+    began, done = time.monotonic(), 0
+    while done < steps:
+        if done % task.n_moves == 0:
+            if not order:
+                order = rng.permutation(len(training)).tolist()
+            index = order.pop()
+            wind = training[index]
+            missions = train_cases[index]
+            if done == 0:
+                carry = start(jax.random.fold_in(key, 0), wind.earlier, missions)
+            elif len(training) > 1:
+                # Replay marks the preceding transition as terminal. Replace only the freshly
+                # reset episodes; the preceding observation already used the old wind.
+                launch_key = jax.random.fold_in(jax.random.fold_in(key, 0), done)
+                episodes = reset(launch_key, wind.earlier, missions)
+                carry = (carry[0], carry[1], episodes, *carry[3:])
+        size = min(chunk, steps - done, eval_every - done % eval_every, task.n_moves - done % task.n_moves)
+        carry, (reward, loss) = run(carry, jax.random.fold_in(key, done + 1), size, *wind, missions)
+        done += size
+        row = {"vector_steps": done, "transitions": done * config.envs, "record_index": index,
+               "reward": float(jnp.mean(reward)), "loss": float(loss[-1])}
+        if not np.isfinite([row["reward"], row["loss"]]).all():
+            raise FloatingPointError("nonfinite training reward or loss")
+        if done % eval_every == 0 or done == steps:
+            values = np.concatenate([np.asarray(score(carry[0].params, w, m)) for w, m in zip(validation, valid_cases)])
+            if not np.all((values >= 0) & (values <= 1)):
+                raise FloatingPointError("invalid validation scores")
+            row["validation_twr50"] = float(values.mean(dtype=np.float64))
+            row["validation_by_launch"] = values.tolist()
+            if row["validation_twr50"] > best:
+                best = row["validation_twr50"]
+                best_params = jax.tree.map(lambda x: np.array(x, copy=True), carry[0].params)
+                if checkpoint is not None:
+                    checkpoint("best", best_params)
+        row["minutes"] = (time.monotonic() - began) / 60
+        curve.append(row)
+        log(row)
+    if checkpoint is not None:
+        checkpoint("last", jax.device_get(carry[0].params))
+    return best_params, curve

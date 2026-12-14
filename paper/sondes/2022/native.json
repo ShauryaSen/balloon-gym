@@ -1,0 +1,71 @@
+{
+ "hours": [
+  "2022-01-20T00:00:00",
+  "2022-02-20T00:00:00",
+  "2022-03-20T00:00:00",
+  "2022-04-20T00:00:00",
+  "2022-05-20T00:00:00",
+  "2022-06-20T00:00:00",
+  "2022-07-20T00:00:00",
+  "2022-08-20T00:00:00",
+  "2022-09-20T00:00:00",
+  "2022-10-20T00:00:00",
+  "2022-11-20T00:00:00",
+  "2022-12-20T00:00:00"
+ ],
+ "soundings": 596,
+ "stations": 68,
+ "levels": 12427,
+ "rmsve_native": 4.134,
+ "rmsve_native_ci95": [
+  3.98,
+  4.325
+ ],
+ "rmsve_benchmark_record": 4.178,
+ "rmsve_benchmark_record_ci95": [
+  4.025,
+  4.365
+ ],
+ "difference_native_minus_record": -0.044,
+ "difference_ci95": [
+  -0.062,
+  -0.025
+ ],
+ "note": "station-cluster bootstrap, paired; sounding-weighted RMS vector error",
+ "reversals": {
+  "u2": {
+   "profiles": 554,
+   "sonde_has": 423,
+   "native_keeps": 365,
+   "record_keeps": 364
+  },
+  "u5": {
+   "profiles": 554,
+   "sonde_has": 331,
+   "native_keeps": 276,
+   "record_keeps": 279
+  },
+  "v2": {
+   "profiles": 554,
+   "sonde_has": 522,
+   "native_keeps": 416,
+   "record_keeps": 410
+  },
+  "v5": {
+   "profiles": 554,
+   "sonde_has": 340,
+   "native_keeps": 108,
+   "record_keeps": 97
+  }
+ },
+ "sd_v": {
+  "sonde": 5.05,
+  "native": 3.94,
+  "record": 3.82
+ },
+ "sd_u": {
+  "sonde": 10.88,
+  "native": 10.02,
+  "record": 9.93
+ }
+}

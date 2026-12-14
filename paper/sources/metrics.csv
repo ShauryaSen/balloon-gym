@@ -1,0 +1,10 @@
+experiment,policy,status,twr50,ci_low,ci_high,ci_windows_low,ci_windows_high,hours,median_hours,never,s1,s2,s3,s4,s5,diff_vs_limited,diff_vs_limited_low,diff_vs_limited_high,diff_vs_limited_windows_low,diff_vs_limited_windows_high,seeds_ahead_of_limited,diff_vs_tuned,diff_vs_tuned_low,diff_vs_tuned_high,diff_vs_tuned_windows_low,diff_vs_tuned_windows_high,seeds_ahead_of_tuned,diff_vs_era5_matched,diff_vs_era5_matched_low,diff_vs_era5_matched_high,diff_vs_era5_matched_windows_low,diff_vs_era5_matched_windows_high,seeds_ahead_of_era5_matched,valid_twr50,best_step_median,transitions,train_box_exits,train_episode_ends
+global,limited,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+global,gp,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+global,original,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+global,tuned,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+global,archive,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+global,coast,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+matched,ble_matched,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+matched,era5_matched,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+matched,coast,pending,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

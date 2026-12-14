@@ -1,0 +1,58 @@
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{Every station-keeping metric the 2022 score rows carry. Hours count time within 50~km of the station per 48-hour flight; every test flight lasts the full 48 hours, so the rows have no early exits. Never: share of launch--run pairs with no time within 50~km. Runs: lowest and highest of the five training-run means. Validation: mean over runs of the 2021 validation TWR50 at the saved checkpoint. Hold altitude never changes height and has no training runs. Pending: ERA5, limited; Random field (GP); cBottle, original; cBottle, tuned; ERA5, archive.}
+\label{tab:transfer-all}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Training winds & TWR50 (\%) & Hours within 50 km & Never (\%) & Runs (\%) & Validation (\%) \\
+\midrule
+ERA5, limited & \multicolumn{5}{c}{pending} \\
+Random field (GP) & \multicolumn{5}{c}{pending} \\
+cBottle, original & \multicolumn{5}{c}{pending} \\
+cBottle, tuned & \multicolumn{5}{c}{pending} \\
+ERA5, archive & \multicolumn{5}{c}{pending} \\
+Hold altitude & \multicolumn{5}{c}{pending} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{Paired differences in TWR50 (percentage points) against both candidate references, with 95\% intervals. Main: the fixed method (training runs and launches within window resampled). Windows: also resampling the twelve windows, a sensitivity check. Runs ahead: training seeds $k$ whose mean beats the reference's seed $k$, of five. Pending: ERA5, limited; Random field (GP); cBottle, original; cBottle, tuned; ERA5, archive.}
+\label{tab:transfer-diff}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{vs.\ limited ERA5} & \multicolumn{3}{c}{vs.\ tuned cBottle} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Training winds & Main & Windows & Runs ahead & Main & Windows & Runs ahead \\
+\midrule
+ERA5, limited & \multicolumn{6}{c}{pending} \\
+Random field (GP) & \multicolumn{6}{c}{pending} \\
+cBottle, original & \multicolumn{6}{c}{pending} \\
+cBottle, tuned & \multicolumn{6}{c}{pending} \\
+ERA5, archive & \multicolumn{6}{c}{pending} \\
+Hold altitude & \multicolumn{6}{c}{pending} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{TWR50 (\%) in each 2022 window (ten days from the 16th of the month), 32 launches and five training runs each. Pending: ERA5, limited; Random field (GP); cBottle, original; cBottle, tuned; ERA5, archive.}
+\label{tab:transfer-months}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lrrrrrrrrrrrr@{}}
+\toprule
+Training winds & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug & Sep & Oct & Nov & Dec \\
+\midrule
+ERA5, limited & \multicolumn{12}{c}{pending} \\
+Random field (GP) & \multicolumn{12}{c}{pending} \\
+cBottle, original & \multicolumn{12}{c}{pending} \\
+cBottle, tuned & \multicolumn{12}{c}{pending} \\
+ERA5, archive & \multicolumn{12}{c}{pending} \\
+Hold altitude & \multicolumn{12}{c}{pending} \\
+\bottomrule
+\end{tabular}
+\end{table}
