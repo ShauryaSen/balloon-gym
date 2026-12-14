@@ -1,0 +1,190 @@
+% balloongym: draft for the RLC/RLJ submission (due to the group 2026-12-21).
+% Layout: the RLC template replaces the article class below (drop rlc.sty into this folder and switch the
+% \documentclass / \usepackage lines); section structure follows the two RLJ benchmark papers (B2B, Assistax).
+% Every number marked TBD comes from the Unicorn run (v2/UNICORN.md); nothing here is a result on ERA5 yet.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,booktabs,hyperref,xcolor}
+\newcommand{\tbd}[1]{\textcolor{red}{[TBD: #1]}}
+
+\title{balloongym: Controlling Stratospheric Balloons in Real Wind with a Wrong Forecast}
+\author{Rohan Shankar \and Shaurya Sen \and \tbd{authors}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A superpressure balloon has no propulsion: it moves by changing altitude to find wind blowing the way it wants to
+go, so controlling one is planning over a wind field known only through a forecast that is often several metres per
+second wrong. Reinforcement learning has been applied to this problem, but policies have been trained and scored in
+the same simulated wind, which leaves open whether they hold up in real weather with a realistic forecast. We present
+balloongym, a Gymnasium and JAX benchmark in which the true wind is ERA5 reanalysis from dates training never sees
+and the forecast carries an error matched to a real day-old forecast. It has four tasks (station keeping, reaching a
+goal, travelling as far as possible, and visiting waypoints) for one balloon or a fleet, two balloon models (a
+kinematic balloon and a re-implementation of the Balloon Learning Environment's superpressure balloon with its
+power system), and pluggable wind, from random Gaussian-process fields to generative climate models served through
+NVIDIA's Earth2Studio. Every controller is scored against non-learned references in the same simulator, normalised
+so that 0 is a drifting balloon and 1 is model predictive control. Five settings each change one thing between
+training and testing: the year, the season, the forecast error, the fleet's cooperation, and the balloon's physics.
+\tbd{one-sentence headline finding}
+\end{abstract}
+
+\section{Introduction}
+
+The difficulty of balloon navigation comes almost entirely from the wind. A balloon can move up and down within a
+band of the stratosphere, roughly 14 to 20\,km, but horizontally it goes wherever the wind at its altitude carries
+it. Because wind direction often changes with altitude, a balloon can still steer by choosing which layer to sit in,
+and a good controller has to know, or guess well, what the wind is doing at each level along its path. What it has
+is a forecast, plus the wind it measures where it is.
+
+The best-known learned controller for this problem was trained by Loon, Google's project to provide internet access
+from balloons, which used reinforcement learning to keep balloons near a point and flew it over the Pacific
+\cite{bellemare2020}. Its training environment was released as the Balloon Learning Environment (BLE;
+\cite{greaves2021}), the standard benchmark since. In BLE the wind is sampled from a generative model, the forecast
+is that wind plus a smooth random perturbation, and agents are trained and scored in this simulated setting, so the
+benchmark cannot say whether a policy would hold up when the wind is real and the forecast is as wrong as real
+forecasts are.
+
+A preliminary experiment suggests the gap is large. Flying MPC under forecast errors of different shapes and sizes,
+we measured the fraction of its improvement over a drifting balloon that it gives up relative to a perfect
+forecast. With an error about the size of BLE's perturbation it gave up 9 to 20\%; with an error the size of a real
+day-old forecast's, about five times larger, 73 to 79\%. The error's shape made no difference we could detect over
+32 launches; its size made a large one.
+
+Contributions:
+\begin{itemize}
+\item four balloon tasks, single and multi-agent, on real ERA5 wind with a forecast error fitted to real day-old
+  forecasts, as Gymnasium environments and as vectorised JAX environments;
+\item held-out train, test and opposite-season months, with every launch starting at its own time;
+\item a ladder of non-learned references in the same simulator and a normalised score built on them;
+\item configurable realism: two balloon models, cooperative or independent belief in a fleet, and wind from any
+  source (records, random fields, generative models), with the forecast's kernel fitted to the chosen wind;
+\item five settings, each isolating one source of shift.
+\end{itemize}
+
+\section{Related benchmarks}
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+ & BLE \cite{greaves2021} & balloongym \\
+\midrule
+true wind & generated (learned model) & ERA5, held-out months; or any wind source \\
+forecast error & simplex noise, one size & GP fitted to day-old error, size swept; simplex; persistence \\
+tasks & station keeping & station keeping, reach, max distance, waypoints \\
+balloons & one & one or a fleet (cooperative or independent belief) \\
+balloon physics & superpressure, ACS, battery, safety layers & kinematic, or BLE's (re-implemented) \\
+references & none beyond the agent & coast, greedy, fixed plan, MPC (3 variants), hindsight \\
+generative wind & its own model & Earth2Studio sources (cBottle, cBottle-video) \\
+\bottomrule
+\end{tabular}
+\end{center}
+BLE's physics, safety layers and forecast noise are taken from its code (env/balloon, 2026-12-10).
+\tbd{BLE's wind model and its compute (JAX/CPU) from its paper; other rows: further balloon and
+weather-control benchmarks, if any.}
+
+\section{Simulation}
+
+\paragraph{Wind.} The true wind is ERA5 \cite{hersbach2020} at its 18 native levels between 14.3 and 20.2\,km;
+station keeping uses a tropical region (hourly, every level), the other tasks a near-global one (3-hourly, six
+levels), both every 2 degrees. Any other wind can be flown in its place: a record file, a pool of records, or a
+generator that supplies a new chunk of weather every few episodes. Random fields (our Gaussian process, BLE's
+Gaussian process, or BLE's simplex noise) give the simplest environment; Earth2Studio data sources and prognostic
+models (including cBottle-video \cite{cbottle}, sampled with PhysicsNeMo's diffusion solvers) give generated wind.
+
+\paragraph{Forecast and belief.} The controller never sees the true wind. For the travel tasks the forecast is the
+truth plus a Gaussian-process error (544\,km, 1.3\,km and 9.1\,h, 3.2\,m/s) fitted to real day-old forecast error;
+for station keeping it is persistence, the wind a day earlier. Each balloon measures the wind where it is and the
+belief is the Gaussian-process posterior given the readings. The kernel can be refitted to whatever wind is flown.
+
+\paragraph{Balloon.} Two models. The kinematic balloon climbs or sinks at the rate asked, up to a cap. The BLE
+balloon re-implements BLE's superpressure balloon: buoyant ascent, envelope superpressure, venting to rise, a
+solar-charged compressor to sink, gas temperature, and BLE's safety layers, so altitude control costs power and can
+fail.
+
+\paragraph{Planner.} MPC optimises the altitude changes over a horizon (60\,h for travel tasks, 12\,h for station
+keeping) under the belief, executes the first, and replans as readings arrive.
+
+\section{Tasks}
+\begin{center}\small
+\begin{tabular}{lllll}
+\toprule
+task & goal & step & episode & value \\
+\midrule
+StationKeeping & stay within 50\,km of a point & 3\,min & 2\,days & fraction of time within 50\,km \\
+Reach & reach a point 2{,}000\,km downwind & 3\,h & 6.25\,days & distance to goal, summed \\
+MaxDistance & travel as far as possible & 3\,h & 6.25\,days & distance from launch \\
+Waypoints & visit three points in order & 3\,h & 6.25\,days & distance to next point, summed \\
+\bottomrule
+\end{tabular}
+\end{center}
+Each task has a fleet version with four balloons and one reward; for station keeping the station is held while any
+balloon is within 50\,km. A fleet's belief is cooperative (every balloon's readings correct every belief) or
+independent (each balloon's own readings only), and its planner plans the fleet jointly or each balloon alone. Any
+task runs at any control rate, with every quantity kept in hours.
+
+\section{Interface}
+Every task is a Gymnasium environment (\texttt{gym.make("BalloonGym/Reach-v0", wind="test")}) and a vector
+environment stepping the whole batch in one compiled JAX call. Options are keyword arguments: wind, balloon model,
+cooperation, kernel, step.
+
+\section{References and score}
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+controller & \\
+\midrule
+coast & never changes altitude \\
+greedy & MPC with a 3\,h horizon \\
+fixed plan & plans once on the initial forecast (travel tasks) \\
+MPC & replans on the current belief \\
+MPC, no readings & ignores its measurements \\
+MPC, true wind & plans on the truth \\
+hindsight & replans the whole flight on the truth every step (travel tasks) \\
+\bottomrule
+\end{tabular}
+\end{center}
+$\text{score} = (\text{agent} - \text{coast}) / (\text{MPC} - \text{coast})$ on means over 32 test launches; mean,
+interquartile mean and 95\% bootstrap intervals \cite{agarwal2021}. Learned baselines: PPO \cite{schulman2017} for
+travel tasks, QR-DQN \cite{dabney2018} for station keeping, five seeds each.
+
+\section{Settings}
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+setting & trained on & tested on & question \\
+\midrule
+control & July 2021 & July 2022 & new weather, same season \\
+season & July 2021 & January 2022 & opposite season \\
+forecast shift & error 0.64\,m/s & error 3.2\,m/s & easy forecast to a realistic one \\
+fleet & four balloons & four balloons & what cooperation is worth (belief, planning) \\
+physics & --- & BLE balloon & what the real balloon's limits cost a planner \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Results}
+\tbd{Table: normalised score per task and setting, references and learned baselines (Unicorn run).}
+\tbd{Figure: forecast shift, trained at 0.64 vs tested at 3.2 m/s.}
+\tbd{Figure: fleet cooperation modes on station keeping, 1 vs 4 balloons.}
+\tbd{Figure: MPC under kinematic vs BLE balloon.}
+\tbd{Throughput: steps per second on one GPU at 1k and 10k environments.}
+
+Sanity check on synthetic wind (4 launches, not a result): coast, MPC and hindsight order as expected on every task.
+
+\section{Limitations}
+The learned baselines need tuning before the main results can be read. Wind transfer (train on generated wind, test
+on ERA5) and region transfer are not yet settings. The BLE balloon has not been compared step by step with BLE
+itself. cBottle's winds near the band are at 200 and 50\,hPa only.
+
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+\bibitem{agarwal2021} R.~Agarwal et al. Deep reinforcement learning at the edge of the statistical precipice. NeurIPS, 2021.
+\bibitem{bellemare2020} M.~G.~Bellemare et al. Autonomous navigation of stratospheric balloons using reinforcement learning. Nature, 2020.
+\bibitem{cbottle} \tbd{cBottle citation: arXiv 2505.06474}
+\bibitem{dabney2018} W.~Dabney et al. Distributional reinforcement learning with quantile regression. AAAI, 2018.
+\bibitem{greaves2021} J.~Greaves et al. Balloon Learning Environment. 2021.
+\bibitem{hersbach2020} H.~Hersbach et al. The ERA5 global reanalysis. QJRMS, 2020.
+\bibitem{schulman2017} J.~Schulman et al. Proximal policy optimization algorithms. arXiv:1707.06347, 2017.
+\end{thebibliography}
+\end{document}
