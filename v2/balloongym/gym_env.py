@@ -33,7 +33,8 @@ Keyword arguments to gym.make:
     action       fleet tasks: "continuous" (default; a climb in [-1, 1] of the cap per move) or "discrete"
                  (0 up, 1 stay, 2 down, as station keeping)
     launches     how many training launches reset() draws from (default 256)
-    test         reset() draws from the 32 test launches instead (for evaluating, not training)
+    test         reset() draws from the 32 July test launches instead (the earlier pipeline's); reset(options={"launch": s})
+                 flies any one launch, e.g. the benchmark's test launches (balloongym.splits)
     starts       "spread" (default: each launch at its own time in the record) or "zero" (all at hour 0, as the sweeps)
     task_kwargs  overrides of the task's settings, e.g. {"distance_km": 1000, "n_moves": 30}
 
@@ -57,6 +58,8 @@ from gymnasium import spaces
 from balloongym import kernels, records
 from balloongym import wind as winds
 from balloongym.env import TEST_SEEDS, TRAIN_SEED_OFFSET, StationEnv, StationFleetEnv, make_env, missions_for
+from balloongym.sim import rl
+from balloongym.sim.cells import keys
 from balloongym.sources import Fixed, Pool, WindSource
 from balloongym.tasks import make_task
 
@@ -168,10 +171,21 @@ class BalloonGymEnv(gym.Env):
         self._episodes += 1
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
+        """(obs, info). options={"launch": s} flies launch seed s, as balloongym.evaluate flies it (a test launch: s in
+        balloongym.splits); otherwise a launch drawn from the training launches"""
         super().reset(seed=seed)
         self._count_episode()
         key = jax.random.key(int(self.np_random.integers(2**31 - 1)))
-        obs, self._state = self.core.reset(self._arg(), self.missions, key)
+        if options and "launch" in options:
+            launch = int(options["launch"])
+            one = missions_for(self.task, self.wind, [launch])
+            if self.station:
+                obs, self._state = self.core.reset(self._arg(), one, key)
+            else:
+                noise = rl.noise_from_key(self.task.belief, keys(launch)[1])
+                obs, self._state = self.core.reset_to(self.wind.truth, jax.tree.map(lambda a: a[0], one), noise)
+        else:
+            obs, self._state = self.core.reset(self._arg(), self.missions, key)
         self._path = [self._position()]
         return self._obs(obs), {"score": 0.0}
 

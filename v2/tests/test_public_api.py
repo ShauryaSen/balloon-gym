@@ -116,3 +116,17 @@ def test_task_names_and_settings():
     with pytest.raises(TypeError):
         bg.task("area_coverage", nonsense=1)
     assert dataclasses.asdict(bg.task("area_coverage").cfg) == dataclasses.asdict(missions.PilotConfig())
+
+
+def test_gym_flies_a_chosen_launch_as_evaluate_does():
+    import gymnasium as gym
+
+    wind = bg.synthetic(seed=2, hours=240, step_hours=6, levels=18, lat=(-30.0, 30.0), resolution_deg=10.0)
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind)
+    for launch in (5, 6):
+        env.reset(options={"launch": launch})
+        done = False
+        while not done:
+            _, _, terminated, truncated, info = env.step(bg.STAY)
+            done = terminated or truncated
+        assert info["score"] == pytest.approx(bg.evaluate(bg.task("station_keeping"), wind, "drift", seeds=[launch])["score"][0], abs=1e-6)

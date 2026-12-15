@@ -86,7 +86,7 @@ the uncorrected forecast) on the fleet tasks, `"mpc"` on station keeping. Traine
 `params=` and `qr_config=SETUP_C` (`balloongym.train`) on station keeping, `"ppo"` with `params=` on the fleet tasks.
 
 A controller that keeps its own state, or Python code that JAX can't trace, flies the Gymnasium environment
-(below) for station keeping.
+(below) for station keeping: `env.reset(options={"launch": seed})` flies any benchmark launch.
 
 ## Your wind
 
@@ -130,6 +130,7 @@ import gymnasium as gym
 env = gym.make("BalloonGym/StationKeeping-v0", wind="synthetic")
 obs, info = env.reset(seed=0)
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())   # info["score"]: TWR50 so far
+obs, info = env.reset(options={"launch": 7})      # launch seed 7, flown exactly as bg.evaluate flies it
 ```
 
 `gym.make_vec(..., vectorization_mode="vector_entry_point")` steps a batch in one JAX call. `balloongym.env`
