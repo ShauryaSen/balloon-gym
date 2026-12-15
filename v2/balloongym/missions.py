@@ -558,10 +558,16 @@ def rate(mission: Mission, u: jax.Array, altitude_km: jax.Array, levels: jax.Arr
     return jnp.clip((target - altitude_km) / mission.decide_hours, -mission.rate_cap, mission.rate_cap)
 
 
+def ppo_rates(mission: Mission, params, obs: jax.Array, altitude_km: jax.Array, levels: jax.Array) -> jax.Array:
+    """Each balloon's climb rate (km/h) from a fleet PPO policy's mean action; params=None gives zero (drift)"""
+    u = jnp.zeros(obs.shape[0]) if params is None else rl.policy(params, obs)[0]
+    return rate(mission, u, altitude_km, levels)
+
+
 @functools.cache
-def make_evaluate(mission: Mission):
-    """evaluate(params, truth, forecast, launches) -> (metrics per launch, lat, lon (P, samples, N)), acting on the
-    policy's mean. One compilation per record shape and launch count. params=None flies drift (zero climb)"""
+def make_evaluate(mission: Mission, act=ppo_rates):
+    """evaluate(params, truth, forecast, launches) -> (metrics per launch, lat, lon (P, samples, N)), each balloon
+    climbing at act(mission, params, obs, altitude_km, levels) km/h. One compilation per record shape and launch count"""
     env = make_env(mission)
 
     def one(params, truth, forecast, launch):
@@ -569,8 +575,7 @@ def make_evaluate(mission: Mission):
 
         def body(carry, _):
             obs, s = carry
-            u = jnp.zeros(obs.shape[0]) if params is None else rl.policy(params, obs)[0]
-            obs, s, reward, track = env.advance(truth, forecast, launch, s, rate(mission, u, s.balloons.altitude_km, forecast.altitude_km))
+            obs, s, reward, track = env.advance(truth, forecast, launch, s, act(mission, params, obs, s.balloons.altitude_km, forecast.altitude_km))
             return (obs, s), (reward, track)
 
         (_, s), (reward, (lat, lon)) = jax.lax.scan(body, (obs, s), None, length=mission.n_decisions)

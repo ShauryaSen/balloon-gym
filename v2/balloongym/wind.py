@@ -15,7 +15,7 @@ import numpy as np
 
 from balloongym.sim.wind import WindField, is_global, load_record, wind_at
 
-__all__ = ["RANDOM", "Wind", "WindField", "from_arrays", "load", "persistence", "random_field", "synthetic", "wind_at"]
+__all__ = ["RANDOM", "Wind", "WindField", "from_arrays", "load", "persistence", "random_field", "save", "synthetic", "wind_at"]
 
 
 class Wind(NamedTuple):
@@ -37,6 +37,22 @@ def load(path: str) -> Wind:
     truth = load_record(path)
     earlier = load_record(path, "forecast_") if "forecast_u" in np.load(path).files else persistence(truth)
     return Wind(truth, earlier)
+
+
+def save(path: str, wind: Wind, **extra) -> None:
+    """Write `wind` as a record that `load` reads back unchanged (truth and forecast); `extra` adds arrays such as
+    start_time"""
+    def arrays(field: WindField) -> np.ndarray:
+        uv, lon = np.asarray(field.uv), np.asarray(field.lon)
+        if abs(float(lon[-1] - lon[0]) - 360.0) < 1e-3:  # drop the seam column that loading adds to a global field
+            uv, lon = uv[:, :, :, :-1], lon[:-1]
+        return uv, lon
+
+    uv, lon = arrays(wind.truth)
+    forecast, _ = arrays(wind.earlier)
+    t = wind.truth
+    np.savez(path, u=uv[..., 0], v=uv[..., 1], forecast_u=forecast[..., 0], forecast_v=forecast[..., 1], hours=np.asarray(t.hours),
+             altitude_km=np.asarray(t.altitude_km), latitude=np.asarray(t.lat), longitude=lon, **{k: np.asarray(v) for k, v in extra.items()})
 
 
 def from_arrays(arrays) -> Wind:

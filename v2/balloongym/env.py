@@ -216,6 +216,21 @@ def station_config(task: Task, wind: Wind, per_balloon: bool = True) -> station_
                                  n_moves=task.n_moves, thin=thin, memory=memory * (task.n_balloons if per_balloon else 1))
 
 
+def station_features(n_levels: int) -> list[str]:
+    """The names of station keeping's observation entries, in order (station_env.observe; 112 for 18 levels).
+
+    altitude                 the balloon's altitude across the record's band, 0 at the bottom, 1 at the top
+    sin_heading, cos_heading the bearing to the station
+    distance                 the distance to the station squashed, d / (d + 250 km)
+    last_up, _stay, _down    the previous action
+    level<k>_sd, _angle, _speed   per level k relative to the balloon's (0 its own, +1 the next above): the
+                             belief's sd / sigma, the angle between its wind and the bearing to the station / pi
+                             (0 blows straight toward it), and its speed s / (s + 30 m/s). Beyond the band: 0, 1, 1
+    """
+    ambient = ["altitude", "sin_heading", "cos_heading", "distance", "last_up", "last_stay", "last_down"]
+    return ambient + [f"level{k:+d}_{x}" for k in range(1 - n_levels, n_levels) for x in ("sd", "angle", "speed")]
+
+
 class StationState(NamedTuple):
     env: station_env.EnvState
     inside: jax.Array  # steps ended within the radius
@@ -230,7 +245,7 @@ def _after_move(config: station_env.EnvConfig, truth: WindField, forecast: WindF
     reading = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours) - wind_at(forecast, b.lat, b.lon, b.altitude_km, b.hours)
     take = (s.move % config.thin) == 0
     i = jnp.where(take, s.count % config.memory, 0)
-    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)  # noqa: E731
+    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)
     return station_env.EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon),
                                 put(s.altitude_km, b.altitude_km), put(s.hours, b.hours), put(s.residual, reading), s.count + take)
 
@@ -241,7 +256,7 @@ class StationEnv:
     config: station_env.EnvConfig
 
     @staticmethod
-    def build(task: Task, wind: Wind) -> "StationEnv":
+    def build(task: Task, wind: Wind) -> StationEnv:
         return StationEnv(task, station_config(task, wind))
 
     def obs_size(self, n_levels: int) -> int:
@@ -331,7 +346,7 @@ class StationFleetEnv:
     config: station_env.EnvConfig
 
     @staticmethod
-    def build(task: Task, wind: Wind) -> "StationFleetEnv":
+    def build(task: Task, wind: Wind) -> StationFleetEnv:
         return StationFleetEnv(task, station_config(task, wind, per_balloon=task.sharing != "own"))
 
     @property

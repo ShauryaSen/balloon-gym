@@ -1,12 +1,32 @@
-"""Scoring: every controller, learned or not, flown by the simulator's own fleet.fly on the same test launches.
+"""Scoring: every controller, built in or your own, flown on the same launches and scored the paper's way.
 
-    from balloongym import benchmark
-    coast = benchmark.evaluate(task, wind, "coast")
-    mpc = benchmark.evaluate(task, wind, "mpc")
-    mine = benchmark.evaluate(task, wind, "ppo", params=params)
-    benchmark.summary(mine["value"])                # mean, IQM, 95% bootstrap interval
+    import balloongym as bg
+    res = bg.evaluate(bg.task("station_keeping"), wind, "drift", seeds=range(4))
+    res = bg.evaluate(task, wind, my_policy, seeds=range(4))     # my_policy(obs) -> action, in JAX
+    res = bg.evaluate_split(task, my_policy, "test2022", records="records/era5_test_coarse")   # the paper's 384 launches
+    bg.summary(res["score"])                                     # mean, IQM, 95% bootstrap interval
 
-Controllers (balloongym.sim.fleet unless noted):
+res["score"] is the task's headline score per launch: station keeping, the fraction of time within 50 km (TWR50);
+area coverage, the time-mean share of the region covered; targeted observation, the share of (site, open window)
+slots seen.
+
+A policy is a function of one observation that JAX can trace (jax.numpy, no Python branching on values):
+    station keeping           obs (112,) -> 0 up, 1 stay, 2 down (UP, STAY, DOWN); env.station_features names obs
+    area coverage, targeted   obs (balloons, features) -> a climb per balloon in [-1, 1] of the 1.1 km per 3 h rate
+    observation               (missions.make_env describes obs)
+It is flown on the paper's flight: station keeping's is qrdqn.evaluate's (3 min steps, the measured-kernel belief at
+the fixed forecast scale), the fleet tasks' is missions.make_evaluate's (hourly decisions), scored in float64 by
+balloongym.mission_scores.
+
+Built-in controllers on station keeping and the fleet tasks:
+
+    drift        never changes altitude: the floor (every task)
+    steer        the fleet tasks' hand-written hourly rule on the uncorrected forecast (missions.steer)
+    qrdqn        station keeping: a trained QR-DQN policy; pass params= and qr_config= (train.SETUP_C for the paper's)
+    ppo          the fleet tasks: a trained fleet PPO policy (train.train_fleet); pass params=
+
+The rest are the sweeps' controllers on station keeping and the on-hold reach, max_distance and waypoints tasks
+(balloongym.sim.fleet unless noted):
 
     coast        never changes altitude: the floor
     fixed_plan   plans the whole flight once on the forecast, then flies it blind (fleet tasks)
@@ -31,24 +51,26 @@ within 50 km (TWR50), and travel tasks use minus the summed cost (km).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import time
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from balloongym import physics
+from balloongym import missions, physics, splits
 from balloongym.cooperation import fleet_mpc, ppo_controller
 from balloongym.env import MEASURED_KERNEL, TEST_SEEDS, StationEnv, draw_mission_for, missions_for
-from balloongym.sim import fleet, qrdqn, rl
+from balloongym.sim import fleet, qrdqn, rl, station_env
 from balloongym.sim.belief import GPBelief, KernelBelief, MeasuredKernel, Truth, forecast
 from balloongym.sim.cells import keys
 from balloongym.sim.config import BeliefConfig
+from balloongym.sim.dynamics import distance_km
 from balloongym.sim.fidelity import GREEDY_HOURS
 from balloongym.tasks import Task
-from balloongym.wind import Wind
+from balloongym.wind import Wind, load
 
-CONTROLLERS = ("coast", "greedy", "fixed_plan", "mpc", "mpc_blind", "mpc_truth", "hindsight", "ppo", "qrdqn")
+CONTROLLERS = ("drift", "coast", "greedy", "fixed_plan", "mpc", "mpc_blind", "mpc_truth", "hindsight", "ppo", "qrdqn")
 
 
 def greedy(task: Task) -> Task:
@@ -88,11 +110,14 @@ def _controller(task: Task, wind: Wind, name: str, mission, k_noise, params=None
     raise ValueError(f"no controller {name!r}; one of {CONTROLLERS}")
 
 
-def evaluate(task: Task, wind: Wind, controller: str, seeds=TEST_SEEDS, params=None, policy_spec=None, qr_config=None,
+def evaluate(task: Task | missions.Mission, wind: Wind, controller, seeds=TEST_SEEDS, params=None, policy_spec=None, qr_config=None,
              log=None) -> dict[str, np.ndarray]:
-    """Fly `controller` on each test launch. Returns per-launch arrays: value (higher better), cost_km, score
-    (the task's own: time within the radius, balloons arrived, points visited, or final km from launch),
-    start_hours (when in the record the launch started), seconds"""
+    """Per-launch arrays from flying `controller` (a name or a policy function) on launches `seeds`: score (the task's
+    headline), value (higher is better), start_hours (when in the record each launch started), and per task more"""
+    if isinstance(task, missions.Mission):
+        return _evaluate_mission(task, wind, controller, seeds, params)
+    if callable(controller) or controller == "drift":
+        return _evaluate_policy(task, wind, _stay if controller == "drift" else controller, seeds)
     if controller == "qrdqn":
         return _evaluate_qrdqn(task, wind, params, seeds, qr_config or qrdqn.QRConfig())
     out = {"value": [], "cost_km": [], "score": [], "start_hours": [], "seconds": []}
@@ -119,24 +144,97 @@ def evaluate(task: Task, wind: Wind, controller: str, seeds=TEST_SEEDS, params=N
     return {k: np.array(v) for k, v in out.items()}
 
 
+def _stay(obs: jax.Array) -> jax.Array:
+    return jnp.array(station_env.STAY)
+
+
+def fly_station(policy, config: station_env.EnvConfig, truth, forecast, m) -> jax.Array:
+    """The fraction of steps ending within the radius (TWR50) per launch of `m`, flown by `policy(obs) -> action`:
+    qrdqn.evaluate's flight with any policy"""
+
+    def one(start, slat, slon):
+        s = station_env.reset(config, start, slat, slon)
+
+        def stepper(carry, _):
+            s, obs = carry
+            s, obs, _, _ = station_env.env_step(config, truth, forecast, s, jnp.asarray(policy(obs)).reshape(()))
+            inside = distance_km(s.balloon.lat, s.balloon.lon, slat, slon) < config.radius_km
+            return (s, obs), inside
+
+        _, inside = jax.lax.scan(stepper, (s, station_env.observe(config, forecast, s)), None, length=config.n_moves)
+        return jnp.mean(inside)
+
+    return jax.jit(jax.vmap(one))(m.start, m.station_lat, m.station_lon)
+
+
+def _evaluate_policy(task: Task, wind: Wind, policy, seeds) -> dict[str, np.ndarray]:
+    if task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic":
+        raise ValueError("a policy function flies station keeping with one kinematic balloon, or a fleet task (balloongym.task); "
+                         "use the Gymnasium environment for the others")
+    env = StationEnv.build(task, wind)
+    m = missions_for(task, wind, seeds)
+    began = time.perf_counter()
+    n = env.config.n_moves
+    twr = np.rint(np.asarray(fly_station(policy, env.config, wind.truth, wind.earlier, m), float) * n) / n  # steps inside / steps, exactly
+    seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
+    return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds}
+
+
 def _evaluate_qrdqn(task: Task, wind: Wind, params, seeds, c: qrdqn.QRConfig) -> dict[str, np.ndarray]:
     if task.name != "station_keeping" or task.n_balloons != 1:
         raise ValueError("QR-DQN is trained and scored on station keeping, one balloon")
     if task.physics != "kinematic":
         raise ValueError("QR-DQN is scored by the simulator's station_env, the kinematic balloon; fly it through the env for BLE's")
-    env = StationEnv.build(task, wind)
-    m = missions_for(task, wind, seeds)
+    params = jax.tree.map(jnp.asarray, params)
+    return _evaluate_policy(task, wind, lambda obs: qrdqn.act(params, obs, c), seeds)
+
+
+@functools.cache
+def _climbs(policy):
+    """missions.make_evaluate's `act` for a policy giving each balloon a climb in [-1, 1] of the rate cap"""
+    return lambda mission, params, obs, altitude_km, levels: mission.rate_cap * jnp.clip(jnp.broadcast_to(policy(obs), obs.shape[:1]), -1.0, 1.0)
+
+
+def _evaluate_mission(m: missions.Mission, wind: Wind, controller, seeds, params=None) -> dict[str, np.ndarray]:
+    launches, drawn = missions.draw_launches(m, wind, seeds)
     began = time.perf_counter()
-    twr = np.asarray(qrdqn.evaluate(jax.tree.map(jnp.asarray, params), c, env.config, wind.truth, wind.earlier, m))
-    seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
-    return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds}
+    if controller in missions.CONTROLLERS:
+        rows = [missions.score(m.task, m.cfg, d, missions.fly(m.task, controller, m.cfg, wind, d)) for d in drawn]
+    elif callable(controller) or controller == "ppo":
+        fly = missions.make_evaluate(m) if controller == "ppo" else missions.make_evaluate(m, _climbs(controller))
+        _, lat, lon = fly(params, wind.truth, wind.earlier, launches)
+        hours = m.step_hours * np.arange(1, m.samples + 1)
+        rows = [missions.score(m.task, m.cfg, d, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
+                for i, d in enumerate(drawn)]
+    else:
+        raise ValueError(f"no controller {controller!r} on {m.task}: one of {(*missions.CONTROLLERS, 'ppo')} or a policy function")
+    seconds = (time.perf_counter() - began) / len(drawn)
+    out = {k: np.array([r[k] for r in rows], float) for k in missions.METRICS[m.task]}
+    out["score"] = out["value"] = out[missions.HEADLINE[m.task]]
+    out["start_hours"] = np.array([float(d.start.hours[0]) for d in drawn])
+    out["seconds"] = np.full(len(drawn), seconds)
+    return out
+
+
+def evaluate_split(task: Task | missions.Mission, controller, split: str = "test2022", records=None, **kwargs) -> dict[str, np.ndarray]:
+    """evaluate's per-launch arrays over every window of a benchmark split (splits.TEST: the paper's 384 launches of
+    2022), plus each launch's seed and its window's start; `records` is the folder holding the split's records"""
+    if records is None:
+        raise ValueError("records= is the folder holding the split's records (balloongym.splits)")
+    parts = []
+    for window in splits.get(split).windows:
+        res = evaluate(task, load(str(splits.record_path(records, window))), controller, seeds=window.seeds, **kwargs)
+        res["seed"] = np.array(window.seeds)
+        res["window"] = np.array([window.start.isoformat()] * len(window.seeds))
+        parts.append(res)
+    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
 
 
 def summary(values: np.ndarray, n_boot: int = 2000, seed: int = 0) -> dict[str, float]:
-    """Mean, interquartile mean (Agarwal et al. 2021) and a 95% bootstrap interval of the mean"""
+    """{mean, iqm (interquartile mean, Agarwal et al. 2021), low and high (a 95% bootstrap interval of the mean), n}"""
     x = np.sort(np.asarray(values, float))
     q = len(x) // 4
     rng = np.random.default_rng(seed)
     boots = rng.choice(x, (n_boot, len(x))).mean(axis=1)
     return {"mean": float(x.mean()), "iqm": float(x[q: len(x) - q].mean()),
-            "low": float(np.percentile(boots, 2.5)), "high": float(np.percentile(boots, 97.5)), "n": int(len(x))}
+            "low": float(np.percentile(boots, 2.5)), "high": float(np.percentile(boots, 97.5)), "n": len(x)}
