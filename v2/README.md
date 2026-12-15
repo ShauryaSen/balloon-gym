@@ -10,7 +10,7 @@ reanalysis, not real flights.
 ```bash
 pip install -e ".[dev]"     # from this folder; add ",gpu" for CUDA
 pytest -m fast              # the contributors' subset, under a minute
-pytest                      # everything, about 15 minutes on a laptop CPU
+pytest                      # everything, about 12 minutes on a laptop CPU
 ```
 
 ## In 25 lines
