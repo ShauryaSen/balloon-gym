@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 source unicorn.env
 PY=.venv/bin/python
 STAMP=${STAMP:-$(date +%F)}
-SETTINGS=${SETTINGS:-control,season,forecast_shift,fleet}
+SETTINGS=${SETTINGS:-all}
 say() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
 case "${1:-}" in
@@ -43,7 +43,7 @@ submit)
   if [ "${LEFT:-0}" != "0" ]; then
     echo "$LEFT smoke jobs left no output. Read runs/smoke-$STAMP/logs, fix, and run ./run_all.sh check again."; exit 1
   fi
-  echo "every smoke job wrote its output"; tail -n +1 "runs/smoke-$STAMP/summary/table.md" | head -40
+  echo "every smoke job wrote its output"; head -n 40 "runs/smoke-$STAMP/summary/table.md"
 
   say "2. the full run's grid: runs/$STAMP"
   $PY scripts/submit.py --stamp "$STAMP" --settings "$SETTINGS" --dry-run

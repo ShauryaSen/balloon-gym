@@ -4,6 +4,8 @@
     python scripts/submit.py                                   # submit everything into runs/<today>
     python scripts/submit.py --settings control                # one setting
     python scripts/submit.py --resubmit runs/2026-12-03        # only the jobs whose output is missing
+    python scripts/submit.py --add-to runs/2026-12-03 --settings fleet,train   # jobs the run does not list yet,
+                                                               # into the same rows/ while its arrays still run
     python scripts/submit.py --smoke --wind synthetic --local  # the whole pipeline, tiny, on this machine
 
 Each job is one line of runs/<stamp>/jobs/<group>.txt; array task i runs line i. The reference flights go in
@@ -57,7 +59,7 @@ ANALYSE = """#!/bin/bash
 #SBATCH --mem=8G
 #SBATCH --time=60
 #SBATCH --dependency=afterany:{after}
-#SBATCH --output={logs}/summary.out
+#SBATCH --output={logs}/{prefix}summary.out
 set -uo pipefail
 cd {root}
 {python} scripts/summarise.py {run}
@@ -94,14 +96,20 @@ def sbatch(script: Path) -> str:
     return subprocess.run(["sbatch", "--parsable", str(script)], check=True, capture_output=True, text=True).stdout.strip().split(";")[0]
 
 
+def _settings(spec: str) -> tuple[str, ...]:
+    return protocol.SETTINGS if spec.strip() == "all" else tuple(s.strip() for s in spec.split(",") if s.strip())
+
+
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("--stamp", default=dt.date.today().isoformat(), help="the run's name: runs/<stamp>")
-    ask.add_argument("--settings", default=",".join(protocol.SETTINGS), help=f"comma separated: {', '.join(protocol.SETTINGS)}")
+    ask.add_argument("--settings", default=",".join(protocol.SETTINGS), help=f"'all', or comma separated: {', '.join(protocol.SETTINGS)}")
     ask.add_argument("--resubmit", metavar="RUN", help="a run directory: submit only its jobs whose output is missing")
     ask.add_argument("--smoke", action="store_true", help="2 launches, 2 policy seeds, a few training steps: runs/smoke-<stamp>")
     ask.add_argument("--wind", help="fly everything in this wind instead of the splits ('synthetic' or a record), for checks")
     ask.add_argument("--local", action="store_true", help="run every job here, one after another, instead of submitting")
+    ask.add_argument("--add-to", metavar="RUN", help="a submitted run: add the jobs of --settings it does not list yet, as "
+                     "arrays of their own (add-<group>), writing into its rows/ and policies/")
     ask.add_argument("--dry-run", action="store_true")
     ask.add_argument("--python", default=str(ROOT / ".venv" / "bin" / "python"))
     ask.add_argument("--partition", default=os.environ.get("PARTITION", "dean"))
@@ -110,6 +118,8 @@ def main() -> None:
     ask.add_argument("--at-once", type=int, default=int(os.environ.get("AT_ONCE", "64")), help="array tasks running at the same time")
     a = ask.parse_args()
 
+    if a.resubmit and a.add_to:
+        ask.error("--resubmit or --add-to, not both")
     if a.resubmit:
         run_dir = Path(a.resubmit).resolve()
         if not (run_dir / "jobs" / "settings.txt").exists():
@@ -118,15 +128,33 @@ def main() -> None:
         stamp_root = str(run_dir.relative_to(ROOT))
         settings, small = tuple(recorded[0].split(",")), "smoke" in recorded[1:]
         wind = tuple(recorded[recorded.index("wind") + 1:recorded.index("wind") + 2]) if "wind" in recorded else ()
+    elif a.add_to:
+        run_dir = Path(a.add_to).resolve()
+        if not (run_dir / "jobs" / "settings.txt").exists():
+            raise SystemExit(f"{run_dir} has no jobs/settings.txt: not a submitted run")
+        recorded = (run_dir / "jobs" / "settings.txt").read_text().split()
+        if len(recorded) > 1:
+            raise SystemExit("--add-to takes a full run on the splits, not a smoke or --wind run")
+        stamp_root = str(run_dir.relative_to(ROOT))
+        settings, small, wind = _settings(a.settings), False, ()
     else:
-        settings, small = tuple(s.strip() for s in a.settings.split(",") if s.strip()), a.smoke
+        settings, small = _settings(a.settings), a.smoke
         stamp_root = f"runs/{'smoke-' if small else ''}{a.stamp}"
         wind = (a.wind,) if a.wind else ()
     run = protocol.Run(stamp_root, ("--wind", wind[0]) if wind else (), small)
     jobs = protocol.jobs(run, settings)
     if a.resubmit:
         jobs = [j for j in jobs if not output(j).exists()]
-    by_group = groups(jobs)
+    prefix = ""
+    if a.add_to:  # the run's own listings are read by its arrays as they go: leave them be, and skip what they hold
+        listed = {line.strip().split(" ", 1)[1] for f in (run_dir / "jobs").glob("*.txt") if f.name != "settings.txt"
+                  for line in f.read_text().splitlines() if line.strip()}
+        jobs = [j for j in jobs if " ".join(j.args) not in listed]
+        prefix = "add-"
+        while any((run_dir / "jobs").glob(f"{prefix}*.txt")):
+            prefix = "add-" + prefix
+        settings = tuple(dict.fromkeys([*recorded[0].split(","), *settings]))
+    by_group = {prefix + name: members for name, members in groups(jobs).items()}
 
     print(f"{run.root}: settings {', '.join(settings)}{' (smoke)' if small else ''}; wind {wind[0] if wind else 'the splits'}")
     for name, members in by_group.items():
@@ -134,7 +162,7 @@ def main() -> None:
         print(f"  {name:24s} {len(members):5d} jobs  {r.cpus} cpu, {r.mem_gb} GB, {r.minutes} min{', GPU' if r.gpu else ''}")
     print(f"  {'total':24s} {len(jobs):5d}")
     missing = [] if wind else sorted({str(records.path(t, s)) for t in ("station_keeping", "reach") for s in records.PERIODS
-                                      if not records.path(t, s).exists()})
+                                      if not records.fetch(records.path(t, s))})  # from the hub, if one is set
     if missing:
         print("  records not there yet (scripts/make_records.sh):\n    " + "\n    ".join(missing))
     if a.dry_run:
@@ -174,8 +202,8 @@ def main() -> None:
             extra = []
             if r.gpu and a.gres:
                 extra.append(f"#SBATCH --gres={a.gres}")
-            if name == "learned":  # task i waits for training task i (same chunking, so the offsets match)
-                extra.append(f"#SBATCH --dependency=aftercorr:{ids['train'][offset // ARRAY_LIMIT]}")
+            if name == prefix + "learned":  # task i waits for training task i (same chunking, so the offsets match)
+                extra.append(f"#SBATCH --dependency=aftercorr:{ids[prefix + 'train'][offset // ARRAY_LIMIT]}")
             script = base / "jobs" / f"{name}-{offset}.sh"
             script.write_text(SCRIPT.format(
                 name=f"bg-{name}", partition=a.gpu_partition if r.gpu else a.partition, cpus=r.cpus, mem_gb=r.mem_gb,
@@ -185,8 +213,8 @@ def main() -> None:
             ids[name].append(job_id)
             print(f"  {name} {offset}-{offset + chunk - 1}: job {job_id}")
     every = [i for group in ids.values() for i in group]
-    summary = base / "jobs" / "summary.sh"
-    summary.write_text(ANALYSE.format(partition=a.partition, after=":".join(every), logs=base / "logs", root=ROOT,
+    summary = base / "jobs" / f"{prefix}summary.sh"
+    summary.write_text(ANALYSE.format(partition=a.partition, after=":".join(every), logs=base / "logs", root=ROOT, prefix=prefix,
                                       python=a.python, run=run.root))
     print(f"  summary: job {sbatch(summary)} (after everything)")
     print(f"""

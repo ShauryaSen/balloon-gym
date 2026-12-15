@@ -36,11 +36,11 @@ cd ~/balloon-sim-bench/v2
 `check` prints a `watch` command for the smoke run. Read `runs/smoke-<date>/summary/table.md` before `submit`.
 It refuses if any smoke job left no output.
 
-`submit` prints its own `watch` command. The full run is 2,821 jobs:
+`submit` prints its own `watch` command. The full run is 13,573 jobs:
 
 | group | jobs | each |
 |---|---|---|
-| reference flights | 2,720 | 1 CPU, 8 GB, 20 to 960 min by controller (a fleet mode off the default plans once per balloon) |
+| reference flights | 13,472 | 1 CPU, 8 GB, 20 to 3,840 min by controller (a fleet mode off the default plans once per balloon; a finer step has more moves) |
 | training (PPO, QR-DQN) | 50 | 1 GPU, 4 CPU, 32 GB, up to 24 h |
 | learned evaluation | 50 | 2 CPU, 16 GB, 4 h; each waits for its own training |
 | summary | 1 | after everything |
@@ -64,6 +64,7 @@ policies already exist don't wait for anything; ones whose training is resubmitt
 SETTINGS=control ./run_all.sh submit
 STAMP=2026-12-10-retry ./run_all.sh submit
 python scripts/submit.py --settings fleet --dry-run
+python scripts/submit.py --add-to runs/<date> --settings control,train   # jobs a run doesn't list yet, while it runs
 python scripts/evaluate.py --task reach --controller mpc --split sweep --seeds 0-3   # the sweeps' July 2021 records, hour 0
 ```
 

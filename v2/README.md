@@ -31,7 +31,7 @@ Station keeping is in BLE's form: Pasetsky et al.'s control setup, and BLE's obs
 ## Install
 
 ```bash
-pip install -e ".[dev]"      # from this folder; add ",records" to build ERA5 records, ",gpu" for CUDA, ",nvidia" for cBottle files
+pip install -e ".[dev]"      # from this folder; add ",hub" to download the ERA5 records, ",records" to build any month, ",gpu" for CUDA, ",nvidia" for cBottle files
 pytest                       # balloongym's tests, then the simulator's own (tests/sim)
 ```
 
@@ -62,7 +62,7 @@ obs, reward, terminated, truncated, info = envs.step(envs.action_space.sample())
 
 | argument | default | |
 |---|---|---|
-| `wind` | `"synthetic"` | a split (`"train"`, `"test"`, `"season"`, or `"sweep"`), a path to an ERA5 `.npz` record, or a `balloongym.Wind` |
+| `wind` | `"synthetic"` | a split (`"train"`, `"test"`, `"season"`, or `"sweep"`), any month (`"2021-03"`), a range or list of months (`"2020-06:2020-08"`, `"2020-07,2021-07"`, flown in turn), a path to an ERA5 `.npz` record, or a `balloongym.Wind` |
 | `step_minutes` | the task's | time between actions: 1 to 60 for station keeping, 30 to 360 for the others |
 | `n_balloons` | `1` | a fleet sharing one belief and reward (station keeping: coverage) |
 | `sigma_ms` | `3.2` | the forecast error's size on the fleet tasks, m/s per component (3.2 is a day-old forecast) |
@@ -133,6 +133,23 @@ for the fleet tasks.
 
 ## Wind records and splits
 
+**Downloaded on first use.** The split months' records are published as a Hugging Face dataset: with the hub extra
+(`pip install -e ".[hub]"`), a missing record is downloaded into `$BALLOONGYM_RECORDS` the first time it is
+named, at a pinned revision (`balloongym.records.HUB`, `HUB_REVISION`; override with `$BALLOONGYM_HUB`,
+`$BALLOONGYM_HUB_REVISION`). A month the hub does not hold is built from public ERA5 instead (below).
+`scripts/upload_records.py` publishes records to a dataset.
+
+**Your own months.** Train and test on whatever months you like: build them, then name them.
+
+```bash
+python scripts/make_record.py --month 2020-06:2020-08     # a record per month (about an hour each)
+```
+
+```python
+train = gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-08")        # three months, flown in turn
+test = gym.make("BalloonGym/Reach-v0", wind="2022-07", test=True)       # any single month
+```
+
 `scripts/make_record.py --month 2021-07` builds a month of ERA5 (model levels 49 to 66, from Google's public
 ARCO copy) into `$BALLOONGYM_RECORDS`: a tropical record for station keeping and a global one for the fleet tasks.
 The benchmark's splits are months (`balloongym.records.PERIODS`): train July 2021, test July 2022, season January
@@ -146,7 +163,7 @@ python scripts/evaluate.py --task reach --controller mpc --split test --seeds 0-
 ## Running the whole benchmark
 
 `balloongym/protocol.py` lists every run: the reference controllers on every test launch, PPO and QR-DQN over 5
-seeds, and the settings (control, season, forecast shift, fleet). `scripts/submit.py` sends it to Slurm, and
+seeds, and the settings (control, season, forecast shift, fleet, BLE physics), plus every reference controller in every month × fleet × balloon combination, at a smaller forecast error, and at 30 and 60 min steps (`protocol.REFERENCE_SETTINGS`). `scripts/submit.py` sends it to Slurm, and
 `scripts/summarise.py` turns the rows into tables. On Unicorn, follow `UNICORN.md`. On a laptop, the whole pipeline
 runs small on synthetic wind:
 

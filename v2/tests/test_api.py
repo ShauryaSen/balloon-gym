@@ -1,6 +1,8 @@
 """The interface: splits by name in gym.make, one time step option for every task, fleet station keeping, and the
 vector environment."""
 
+from pathlib import Path
+
 import gymnasium as gym
 import jax.numpy as jnp
 import numpy as np
@@ -8,7 +10,7 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 import balloongym  # noqa: F401
-from balloongym import benchmark
+from balloongym import benchmark, gym_env, records
 from balloongym import wind as winds
 from balloongym.env import FleetEnv, StationFleetEnv, draw_mission_for, station_config
 from balloongym.sim import fleet, rl, station_env
@@ -41,6 +43,60 @@ def test_gym_make_takes_a_split_by_name(wind, tmp_path, monkeypatch):
     assert sweep.task.starts == "zero"  # the sweeps' records fly every launch at hour 0
     with pytest.raises(SystemExit):
         gym.make("BalloonGym/StationKeeping-v0", wind="test")  # no tropical record there
+
+
+def test_any_months_by_name(wind, tmp_path, monkeypatch):
+    assert records.months("2020-11:2021-02") == ["2020-11", "2020-12", "2021-01", "2021-02"]
+    assert records.months("train,2022-01,train") == ["2021-07", "2022-01"]
+    assert records.months("synthetic") is None and records.months("x.npz") is None
+    with pytest.raises(ValueError):
+        records.months("2021-05:2021-02")
+    assert records.day_of_year("2021-03") == 59.0  # 00 UTC on Feb 28
+    monkeypatch.setenv("BALLOONGYM_RECORDS", str(tmp_path))
+    for month in ("2020-06", "2020-07"):
+        _save(wind, tmp_path / f"era5_global_{month}_l6_3h.npz")
+    one = gym.make("BalloonGym/Reach-v0", wind="2020-06", task_kwargs={"distance_km": 1000.0}).unwrapped
+    assert one.task.starts == "spread"
+    both = gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-07", task_kwargs={"distance_km": 1000.0}).unwrapped
+    assert both.source.rotates
+    with pytest.raises(SystemExit):
+        gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-08")  # August was never built
+
+
+def test_a_missing_record_comes_from_the_hub(wind, tmp_path, monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.setenv("BALLOONGYM_RECORDS", str(tmp_path / "records"))
+    monkeypatch.delenv("BALLOONGYM_HUB", raising=False)
+    monkeypatch.setattr(records, "HUB", "")
+    with pytest.raises(SystemExit, match="no hub set"):
+        records.need("reach", "2020-06")
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    gym_env._cached_wind.cache_clear()  # a name is loaded once a process; another test may have loaded 2020-06
+    _save(wind, hub / "era5_global_2020-06_l6_3h.npz")
+    asked = []
+
+    class EntryNotFoundError(Exception):
+        pass
+
+    def download(repo, name, repo_type, revision, local_dir):
+        asked.append((repo, name, repo_type, revision))
+        if not (hub / name).exists():
+            raise EntryNotFoundError(name)
+        (Path(local_dir) / name).write_bytes((hub / name).read_bytes())
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=download))
+    monkeypatch.setitem(sys.modules, "huggingface_hub.errors", types.SimpleNamespace(EntryNotFoundError=EntryNotFoundError))
+    monkeypatch.setenv("BALLOONGYM_HUB", "someone/balloongym-records")
+    monkeypatch.setenv("BALLOONGYM_HUB_REVISION", "v1")
+    env = gym.make("BalloonGym/Reach-v0", wind="2020-06", task_kwargs={"distance_km": 1000.0}).unwrapped
+    assert env.task.starts == "spread"
+    assert asked == [("someone/balloongym-records", "era5_global_2020-06_l6_3h.npz", "dataset", "v1")]
+    assert (tmp_path / "records" / "era5_global_2020-06_l6_3h.npz").exists()
+    with pytest.raises(SystemExit, match="not on the hub"):
+        records.need("reach", "2020-07")
 
 
 # --- one time step option ----------------------------------------------------------------------------------------
