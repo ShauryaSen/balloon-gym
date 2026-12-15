@@ -71,7 +71,7 @@ def main(argv=None) -> dict:
     wind, name, _ = records.open_wind("station_keeping", args.wind)  # the splits' tropical records
     seeds = parse_seeds(args.seeds)
     result = {"wind": name, **run(cfg, wind, seeds, TASKS if args.task == "both" else (args.task,))}
-    print(f"wind {name}, {len(seeds)} launches, {cfg.physics} balloon, planner sees the {cfg.planner_wind}")
+    print(f"wind {name}, {len(seeds)} launches, {cfg.physics} balloon")
     for task, s in result["summary"].items():
         d = s["steer_minus_drift"]
         print(f"{task:8s} {s['metric']:15s} drift {s['drift']['mean']:.3f}  steer {s['steer']['mean']:.3f}  "

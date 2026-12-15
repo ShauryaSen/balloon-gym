@@ -84,7 +84,6 @@ class PilotConfig:
     n_altitudes: int = 6  # candidate target altitudes across the band, besides staying put
     proximity_km: float = 200.0  # tie-break only: how fast closeness stops mattering
     proximity_weight: float = 0.01  # tie-break only; 0 turns it off
-    planner_wind: str = "forecast"  # "truth" is an oracle diagnostic, not a baseline
 
     def check(self) -> None:
         def whole(a, b):
@@ -94,8 +93,8 @@ class PilotConfig:
             raise ValueError("step_minutes must divide decide_minutes, and decide_minutes the episode")
         if not whole(self.lookahead_hours * 60, self.plan_step_minutes):
             raise ValueError("plan_step_minutes must divide lookahead_hours")
-        if self.physics not in ("kinematic", "ble") or self.planner_wind not in ("forecast", "truth"):
-            raise ValueError("physics is kinematic or ble; planner_wind is forecast or truth")
+        if self.physics not in ("kinematic", "ble"):
+            raise ValueError("physics is kinematic or ble")
         if self.n_balloons < 1 or self.n_sites < 1 or self.n_altitudes < 2:
             raise ValueError("need at least 1 balloon, 1 site and 2 candidate altitudes")
 
@@ -244,12 +243,11 @@ def fly(task: str, controller: str, cfg: PilotConfig, wind: Wind, launch: Launch
     seen = np.zeros(launch.windows.shape[:2], bool) if task == "targets" else None
     lats, lons, all_targets, hours = [], [], [], []
     failed = np.zeros(cfg.n_balloons, bool)
-    planner = wind.earlier if cfg.planner_wind == "forecast" else wind.truth
 
     for block in range(round(cfg.episode_hours * 60.0 / cfg.decide_minutes)):
         now = block * per_block * step_hours
         if controller == "steer":
-            targets = steer(task, cfg, planner, launch, balloons, now, seen, cells)
+            targets = steer(task, cfg, wind.earlier, launch, balloons, now, seen, cells)
         elif controller == "drift":
             targets = np.asarray(launch.start.altitude_km, float)  # never asks to move
         else:
@@ -310,8 +308,8 @@ class Mission:
         if self.task not in TASKS:
             raise ValueError(f"task is one of {TASKS}, not {self.task!r}")
         self.cfg.check()
-        if self.cfg.physics != "kinematic" or self.cfg.planner_wind != "forecast":
-            raise ValueError("the fleet transfer flies the kinematic balloon and plans on the forecast")
+        if self.cfg.physics != "kinematic":
+            raise ValueError("the fleet tasks' environment flies the kinematic balloon")
         if not (np.isfinite(self.sigma_ms) and self.sigma_ms > 0):
             raise ValueError("sigma_ms must be positive and finite")
         if self.action not in ACTIONS or self.features not in FEATURES:
