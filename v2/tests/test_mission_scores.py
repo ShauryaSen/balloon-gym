@@ -2,17 +2,13 @@
 
 import dataclasses
 import json
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from balloongym import mission_scores as scores
 from balloongym.wind import Wind, synthetic
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import mission_pilot as pilot  # noqa: E402
+from scripts import mission_pilot as pilot
 
 TINY = pilot.PilotConfig(episode_hours=12, step_minutes=15, decide_minutes=60, n_balloons=2, region_radius_km=300, cell_km=50,
                          n_sites=3, period_hours=6, open_hours=3, lookahead_hours=6, plan_step_minutes=60, n_altitudes=3)

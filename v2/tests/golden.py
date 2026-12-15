@@ -53,8 +53,9 @@ def legacy_scores() -> dict:
 
 
 def fleet_scores() -> dict:
-    from scripts import mission_pilot as pilot
-    from scripts import transfer_fleet_train as ft
+    from balloongym import missions as ft
+    from balloongym import missions as pilot
+    from balloongym.train import FLEET_RL
 
     wind, out = fleet_wind(), {}
     for task in ("area", "targets"):
@@ -62,7 +63,7 @@ def fleet_scores() -> dict:
         launches, drawn = ft.draw_launches(m, wind, [0, 1])
         for c in ("drift", "steer"):
             out[f"{task}_{c}"] = [pilot.score(task, m.cfg, d, pilot.fly(task, c, m.cfg, wind, d))[ft.HEADLINE[task]] for d in drawn]
-        params = rl.init_params(jax.random.key(1), ft.make_env(m).obs_size(18), ft.FLEET_RL)
+        params = rl.init_params(jax.random.key(1), ft.make_env(m).obs_size(18), FLEET_RL)
         params["pi"][-1]["w"] = params["pi"][-1]["w"] * 300.0
         values, _, _ = ft.make_evaluate(m)(params, wind.truth, wind.earlier, launches)
         out[f"{task}_policy"] = np.asarray(values[ft.HEADLINE[task]]).tolist()
@@ -79,14 +80,15 @@ def training_losses() -> dict:
     out["transfer_loss"] = [r["loss"] for r in curve]
     out["transfer_valid"] = curve[-1]["validation_twr50"]
 
-    from scripts import transfer_fleet_train as ft
+    from balloongym import missions as ft
+    from balloongym.train import train_fleet
 
     m = ft.Mission("area")
     w = fleet_wind()
     training = [(w, ft.draw_launches(m, w, range(100_000, 100_004))[0])]
     validation = [(w, ft.draw_launches(m, w, range(200_000, 200_002))[0])]
     config = RLConfig(envs=4, hidden=16, minibatches=4, epochs=1)
-    _, curve = ft.train_fleet(m, training, validation, config, seed=0, iterations=2, eval_every=2, log=lambda r: None)
+    _, curve = train_fleet(m, training, validation, config, seed=0, iterations=2, eval_every=2, log=lambda r: None)
     out["fleet_train"] = [r["train_coverage"] for r in curve]
     out["fleet_valid"] = curve[-1]["validation_coverage"]
     return out

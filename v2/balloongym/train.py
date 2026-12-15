@@ -1,28 +1,36 @@
-"""Training the two RL baselines, each the simulator's own trainer:
+"""The reference learners:
 
-    PPO      balloongym.sim.rl.train: one policy shared by every balloon (MAPPO with parameter sharing; plain PPO
-             for one balloon), the fleet tasks. Settings: RLConfig (PPO's usual, untuned).
-    QR-DQN   balloongym.sim.qrdqn: BLE's published recipe (decision 57), station keeping. Settings: QRConfig.
+    QR-DQN   station keeping: balloongym.sim.qrdqn, BLE's recipe (decision 57). The paper's network is SETUP_C (3 layers
+             of 256, learning rate 5e-5); QRConfig() is BLE's own (8 layers of 600). train_transfer is the paper's loop:
+             many weather windows, checkpoints chosen on a validation panel.
+    PPO      the fleet tasks, one policy shared by every balloon (MAPPO with parameter sharing). train_fleet trains it on
+             area coverage or targeted observation (balloongym.missions), FLEET_RL its settings (PPO's usual, untuned);
+             train_ppo on the on-hold reach, max_distance and waypoints tasks (balloongym.sim.rl.train).
 
 Training launches come from seeds TRAIN_SEED_OFFSET (100,000) up and never meet the test seeds.
 """
 
 from __future__ import annotations
 
+import functools
 import time
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optax
 
 from balloongym.env import TRAIN_SEED_OFFSET, StationEnv, draw_missions, missions_for
+from balloongym.missions import HEADLINE, Mission, make_env, make_evaluate, rate, take
 from balloongym.sim import qrdqn, rl
 from balloongym.sim.config import RLConfig
 from balloongym.sim.qrdqn import QRConfig
 from balloongym.tasks import Task
 from balloongym.wind import Wind
 
-VALIDATION_SEED_OFFSET = 200_000  # QR-DQN picks its best weights on these, never on the test seeds
+VALIDATION_SEED_OFFSET = 200_000  # checkpoints are chosen on these, never on the test seeds
+SETUP_C = QRConfig(layers=3, hidden=256, learning_rate=5e-5)  # the paper's station-keeping network
+FLEET_RL = RLConfig(envs=64)  # PPO's usual settings (balloongym.sim.rl), untuned; envs = fleet episodes per iteration
 
 
 def train_ppo(task: Task, wind: Wind, config: RLConfig = RLConfig(), seed: int = 0, learns: bool = True,
@@ -172,4 +180,125 @@ def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: 
         log(row)
     if checkpoint is not None:
         checkpoint("last", jax.device_get(carry[0].params))
+    return best_params, curve
+
+
+@functools.cache
+def make_ppo(mission: Mission, config: RLConfig):
+    """(collect, update): balloongym.sim.rl.train's PPO, its episodes flown in this environment"""
+    env = make_env(mission)
+    optimiser = optax.chain(optax.clip_by_global_norm(config.max_grad_norm), optax.adam(config.learning_rate))
+
+    def episode(params, truth, forecast, launch, key):
+        obs, s = env.reset(truth, forecast, launch)
+
+        def body(carry, key):
+            obs, s = carry
+            mean, value = rl.policy(params, obs)
+            u = mean + jnp.exp(params["log_std"]) * jax.random.normal(key, mean.shape)
+            nxt, s, reward, _ = env.advance(truth, forecast, launch, s, rate(mission, u, s.balloons.altitude_km, forecast.altitude_km))
+            return (nxt, s), rl.Step(obs, u, rl._log_prob(u, mean, params["log_std"]), value, reward)
+
+        (_, s), steps = jax.lax.scan(body, (obs, s), jax.random.split(key, mission.n_decisions))
+        return steps, env.metrics(launch, s)[HEADLINE[mission.task]]
+
+    @jax.jit
+    def collect(params, key, truth, forecast, launches):
+        keys = jax.random.split(key, launches.lat0.shape[0])
+        steps, headline = jax.vmap(episode, in_axes=(None, None, None, 0, 0))(params, truth, forecast, launches, keys)
+        return jax.tree.map(lambda a: jnp.swapaxes(a, 0, 1), steps), headline  # (T, B, ...)
+
+    def loss(params, batch):
+        obs, u, old, adv, ret = batch
+        mean, value = rl.policy(params, obs)
+        ratio = jnp.exp(rl._log_prob(u, mean, params["log_std"]) - old)
+        clipped = jnp.clip(ratio, 1 - config.clip, 1 + config.clip)
+        pg = -jnp.mean(jnp.minimum(ratio * adv, clipped * adv))
+        entropy = params["log_std"] + 0.5 * jnp.log(2 * jnp.pi * jnp.e)
+        return pg + config.value_coef * jnp.mean((value - ret) ** 2) - config.entropy_coef * entropy
+
+    @jax.jit
+    def update(params, opt_state, steps, key, scale):
+        adv, ret = rl._advantages(config, steps, scale)
+        flat = lambda a: a.reshape(-1, *a.shape[3:])
+        data = (flat(steps.obs), flat(steps.u), flat(steps.log_prob), flat(adv), flat(ret))
+        size = data[0].shape[0]
+        per = size // config.minibatches
+
+        def epoch(carry, k):
+            order = jax.random.permutation(k, size)
+
+            def minibatch(carry, i):
+                params, opt_state = carry
+                batch = tuple(d[jax.lax.dynamic_slice(order, (i * per,), (per,))] for d in data)
+                a = batch[3]
+                batch = batch[:3] + ((a - a.mean()) / (a.std() + 1e-8),) + batch[4:]
+                updates, opt_state = optimiser.update(jax.grad(loss)(params, batch), opt_state, params)
+                return (optax.apply_updates(params, updates), opt_state), None
+
+            return jax.lax.scan(minibatch, carry, jnp.arange(config.minibatches))[0], None
+
+        return jax.lax.scan(epoch, (params, opt_state), jax.random.split(key, config.epochs))[0]
+
+    return collect, update, optimiser
+
+
+def train_fleet(mission: Mission, training, validation, config: RLConfig, *, seed: int, iterations: int, eval_every: int,
+                log=print, checkpoint=None) -> tuple[dict, list[dict]]:
+    """PPO on one fleet task with an independent weather panel for checkpoint selection.
+
+    training and validation are sequences of (Wind, Launches). Each iteration flies config.envs fleet episodes, all
+    on one training window: the next in a shuffled cycle that visits every window once. Launches are drawn with
+    replacement from that window's own pool. Every eval_every iterations, and after the last one, the policy's
+    mean action flies every validation launch. checkpoint("best", params) runs whenever the validation headline
+    improves, and checkpoint("last", params) runs at the end. Returns (best params, curve)."""
+    if min(iterations, eval_every, config.envs) <= 0:
+        raise ValueError("invalid training budget")
+    if (config.envs * mission.n_decisions * mission.cfg.n_balloons) % config.minibatches:
+        raise ValueError("the minibatches must divide each iteration's samples")
+    headline = HEADLINE[mission.task]
+    env = make_env(mission)
+    collect, update, optimiser = make_ppo(mission, config)
+    evaluate = make_evaluate(mission)
+    levels = int(training[0][0].truth.altitude_km.shape[0])
+    key = jax.random.key(seed)
+    k_init, key = jax.random.split(key)
+    params = rl.init_params(k_init, env.obs_size(levels), config)
+    opt_state = optimiser.init(params)
+    rng = np.random.default_rng([seed, 0xF1EE7])
+    discount = config.gamma ** jnp.arange(mission.n_decisions)
+    order, curve, best, best_params, spread = [], [], -1.0, None, None
+    began = time.monotonic()
+    for iteration in range(1, iterations + 1):
+        if not order:
+            order = rng.permutation(len(training)).tolist()
+        index = order.pop()
+        wind, pool = training[index]
+        picks = jnp.asarray(rng.integers(pool.lat0.shape[0], size=config.envs))
+        key, k_collect, k_update = jax.random.split(key, 3)
+        steps, scored = collect(params, k_collect, wind.truth, wind.earlier, take(pool, picks))
+        returns = jnp.cumsum((steps.reward * discount[:, None])[::-1], axis=0)[::-1] / discount[:, None]
+        now = float(jnp.std(returns)) + 1e-8
+        spread = now if spread is None else 0.99 * spread + 0.01 * now
+        params, opt_state = update(params, opt_state, steps, k_update, jnp.float32(spread))
+        row = {"iteration": iteration, "episodes": iteration * config.envs, "record_index": index,
+               f"train_{headline}": float(jnp.mean(scored)), "log_std": float(params["log_std"])}
+        if not np.isfinite([row[f"train_{headline}"], row["log_std"]]).all():
+            raise FloatingPointError("nonfinite training score or policy spread")
+        if iteration % eval_every == 0 or iteration == iterations:
+            values = np.concatenate([np.asarray(evaluate(params, w.truth, w.earlier, launches)[0][headline]) for w, launches in validation])
+            if not np.all((values >= 0) & (values <= 1)):
+                raise FloatingPointError("invalid validation scores")
+            row[f"validation_{headline}"] = float(values.mean(dtype=np.float64))
+            row["validation_by_launch"] = values.tolist()
+            if row[f"validation_{headline}"] > best:
+                best = row[f"validation_{headline}"]
+                best_params = jax.tree.map(lambda x: np.array(x, copy=True), params)
+                if checkpoint is not None:
+                    checkpoint("best", best_params)
+        row["minutes"] = (time.monotonic() - began) / 60
+        curve.append(row)
+        log(row)
+    if checkpoint is not None:
+        checkpoint("last", jax.device_get(params))
     return best_params, curve
