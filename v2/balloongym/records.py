@@ -42,20 +42,24 @@ def day_of_year(where: str) -> float | None:
 
 
 def root() -> Path:
+    """The records directory: $BALLOONGYM_RECORDS, else ~/balloon-records"""
     return Path(os.environ.get("BALLOONGYM_RECORDS", Path.home() / "balloon-records")).expanduser()
 
 
 def family(task_name: str) -> str:
+    """"station" or "fleet": which kind of record a task flies"""
     return "station" if task_name == "station_keeping" else "fleet"
 
 
 def record_name(task_name: str, month: str) -> str:
+    """The file name of a task's monthly record"""
     if family(task_name) == "station":
         return f"era5_tropics_{month}_l18_1h.npz"
     return f"era5_global_{month}_l6_3h.npz"
 
 
 def sweep_root() -> Path:
+    """The sweeps' records directory: $BALLOONGYM_SWEEP_RECORDS, else root()"""
     return Path(os.environ.get("BALLOONGYM_SWEEP_RECORDS", root())).expanduser()
 
 

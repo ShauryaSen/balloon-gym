@@ -444,6 +444,7 @@ def missions_for(task: Task, wind: Wind, seeds):
 
 
 def make_env(task: Task, wind: Wind, learns: bool = True, view: str = "column"):
+    """The task's pure-JAX environment: StationEnv, StationFleetEnv or FleetEnv"""
     if task.name == "station_keeping":
         return StationEnv.build(task, wind) if task.n_balloons == 1 else StationFleetEnv.build(task, wind)
     return FleetEnv(task, learns, view)

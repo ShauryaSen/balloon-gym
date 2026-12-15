@@ -111,6 +111,7 @@ class Launch(NamedTuple):
 
 
 def draw(seed: int, cfg: PilotConfig, wind: Wind) -> Launch:
+    """Launch seed's mission in `wind`: region centre, the balloons' ring and altitudes, sites, windows, start hour"""
     field = wind.truth
     hours, lat, lon = (np.asarray(a, float) for a in (field.hours, field.lat, field.lon))
     need = records.HISTORY_HOURS + cfg.episode_hours + records.MARGIN_HOURS
@@ -272,6 +273,7 @@ def fly(task: str, controller: str, cfg: PilotConfig, wind: Wind, launch: Launch
 
 
 def score(task: str, cfg: PilotConfig, launch: Launch, flight: dict) -> dict:
+    """The task's scores of a flown flight (mission_scores, float64): area coverage's or targeted observation's metrics"""
     if task == "area":
         cells = scores.region_cells(launch.lat0, launch.lon0, cfg.region_radius_km, cfg.cell_km)
         return scores.area_score(flight["lat"], flight["lon"], *cells, cfg.area_footprint_km)
@@ -290,6 +292,7 @@ DRIFT_HOURS = (6.0, 12.0)  # "drift" features: forecast positions this far ahead
 
 @functools.lru_cache(maxsize=1)
 def measured_kernel() -> MeasuredKernel:
+    """The measured forecast-error kernel the belief uses (env.MEASURED_KERNEL)"""
     return MeasuredKernel.load(MEASURED_KERNEL)
 
 
@@ -352,7 +355,7 @@ class Mission:
 
 
 class Launches(NamedTuple):
-    """mission_draw's launches, stacked on a leading (P,) axis, with area coverage's cells"""
+    """draw's launches, stacked on a leading (P,) axis, with area coverage's cells"""
 
     lat0: jax.Array  # (P,)
     lon0: jax.Array
@@ -365,7 +368,7 @@ class Launches(NamedTuple):
 
 
 def draw_launches(mission: Mission, wind: winds.Wind, seeds) -> tuple[Launches, list]:
-    """(stacked launches, mission_Launch per seed). Every task and controller flies these same launches"""
+    """(stacked launches, a Launch per seed). Every task and controller flies these same launches"""
     cfg = mission.cfg
     drawn, rows = [], []
     for seed in seeds:
@@ -378,6 +381,7 @@ def draw_launches(mission: Mission, wind: winds.Wind, seeds) -> tuple[Launches, 
 
 
 def take(launches: Launches, index) -> Launches:
+    """The launches at `index` of the stacked axis"""
     return jax.tree.map(lambda a: a[index], launches)
 
 
@@ -424,6 +428,7 @@ class Env(NamedTuple):
 
 @functools.cache
 def make_env(mission: Mission) -> Env:
+    """Env(reset, advance, metrics, obs_size): the task's environment as pure JAX functions (the module docstring lists the observation)"""
     m = mission.check()
     cfg, n = m.cfg, m.cfg.n_balloons
     belief = station_env.EnvConfig(BalloonConfig(), measured_kernel(), sigma=m.sigma_ms, memory=m.memory)
@@ -605,6 +610,7 @@ def flights(mission: Mission, wind: Wind, controller, seeds, params=None) -> tup
 
 
 def save_params(path: Path, params: dict) -> None:
+    """Write a fleet PPO policy's weights to an .npz, atomically; returns nothing"""
     flat = {"log_std": np.asarray(params["log_std"])}
     for net in ("pi", "v"):
         for i, layer in enumerate(params[net]):
@@ -615,6 +621,7 @@ def save_params(path: Path, params: dict) -> None:
 
 
 def load_params(path) -> dict:
+    """A fleet PPO policy's weights {pi, v, log_std} from save_params's .npz"""
     with np.load(path) as f:
         def net(name):
             layers, i = [], 0
