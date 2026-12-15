@@ -28,7 +28,7 @@ def main(argv=None) -> dict:
     run = Path((argv or sys.argv[1:])[0])
     manifest = json.loads((run / "manifest.json").read_text())
     task, headline = manifest["task"], manifest["headline"]
-    mission = ft.Mission(task, sigma_ms=manifest["sigma_ms"]).check()
+    mission = ft.Mission(task, sigma_ms=manifest["sigma_ms"], action=manifest.get("action", "rate"), features=manifest.get("features", "base")).check()
     cfg, metrics = mission.cfg, ft.METRICS[task]
     evaluate = ft.make_evaluate(mission)
     hours = mission.step_hours * np.arange(1, mission.samples + 1)

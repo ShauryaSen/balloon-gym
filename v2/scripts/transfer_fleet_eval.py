@@ -57,11 +57,11 @@ def _row(launch: dict, name: str, path, kind: str, values: dict, metrics, failed
 
 
 def run(task: str, manifest_path: str, policies: dict[str, str], out: str, baselines: bool = False, log=print, *,
-        sigma_ms: float = ft.SIGMA_MS) -> dict:
+        sigma_ms: float = ft.SIGMA_MS, action: str = "rate", features: str = "base") -> dict:
     """Fly every policy (and with baselines, drift and steer) on every month's launches and write the rows to `out`"""
     _need(policies or baselines, "give a --policy or --baselines")
     _need(not set(policies) & set(BASELINES), f"{BASELINES} name the baselines")
-    mission = ft.Mission(task, sigma_ms=sigma_ms).check()
+    mission = ft.Mission(task, sigma_ms=sigma_ms, action=action, features=features).check()
     cfg, metrics, headline = mission.cfg, ft.METRICS[task], ft.HEADLINE[task]
     manifest = te.read_manifest(manifest_path)
     segments = sorted(manifest["segments"], key=lambda s: s["month"])
@@ -128,6 +128,8 @@ def main(argv: list[str] | None = None) -> None:
     ask.add_argument("--policy", action="append", default=[], metavar="NAME=PATH", help="params_best.npz of a fleet policy; repeatable")
     ask.add_argument("--baselines", action="store_true", help=f"also fly {' and '.join(BASELINES)}")
     ask.add_argument("--sigma-ms", type=float, default=ft.SIGMA_MS, help="fixed correction scale in m/s, as in training")
+    ask.add_argument("--action", choices=ft.ACTIONS, default="rate", help="the policy's action, as in its training manifest")
+    ask.add_argument("--features", choices=ft.FEATURES, default="base", help="the policy's features, as in its training manifest")
     ask.add_argument("--out", required=True, help="JSONL, one line per controller and launch")
     a = ask.parse_args(argv)
     policies = {}
@@ -138,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:
         policies[name] = path
     if not policies and not a.baselines:
         ask.error("give a --policy or --baselines")
-    print(json.dumps(run(a.task, a.manifest, policies, a.out, a.baselines, sigma_ms=a.sigma_ms, log=lambda m: print(m, flush=True))),
+    print(json.dumps(run(a.task, a.manifest, policies, a.out, a.baselines, sigma_ms=a.sigma_ms, action=a.action, features=a.features, log=lambda m: print(m, flush=True))),
           flush=True)
 
 

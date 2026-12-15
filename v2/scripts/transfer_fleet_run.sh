@@ -48,8 +48,12 @@ case "$mode" in
   pilot|full) ;;  # pilot: a full run that is never scored on 2022, then drift and steer on its 2021 validation launches
   *) exit 2;;
 esac
+# Candidate learner settings (v2/FLEET_TRANSFER.md, "Targets diagnosis"): extra trainer flags and a folder tag, e.g.
+#   BG_TRAIN_ARGS="--action target" BG_TAG=target
+read -r -a extra <<< "${BG_TRAIN_ARGS:-}"
+args+=("${extra[@]}")
 # A requeued job (preempted on a shared partition) restarts from scratch in a new folder; scoring reads only finished ones.
-out="$root/runs/$(basename "$PWD")/fleet-$task-$mode-$arm-s$seed-${SLURM_JOB_ID:-local}${SLURM_RESTART_COUNT:+-r$SLURM_RESTART_COUNT}"
+out="$root/runs/$(basename "$PWD")/fleet-$task-$mode${BG_TAG:+-$BG_TAG}-$arm-s$seed-${SLURM_JOB_ID:-local}${SLURM_RESTART_COUNT:+-r$SLURM_RESTART_COUNT}"
 if [[ $device = gpu ]]; then
   "$py" -c 'import jax; print(jax.devices()); assert jax.default_backend()=="gpu"'
 else

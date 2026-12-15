@@ -68,6 +68,9 @@ HEADLINE = pilot.HEADLINE  # {"area": "coverage", "targets": "visit_fraction"}
 METRICS = {"area": ("coverage", "ever_covered", "overlap"), "targets": ("visit_fraction", "visits", "sites_seen")}
 SIGMA_MS = 3.2
 MEMORY = 48  # shared readings: 12 h of hourly readings from four balloons
+ACTIONS = ("rate", "target")
+FEATURES = ("base", "drift")
+DRIFT_HOURS = (6.0, 12.0)  # "drift" features: forecast positions this far ahead, in half-hour Euler steps
 FLEET_RL = RLConfig(envs=64)  # PPO's usual settings (balloongym.sim.rl), untuned; envs = fleet episodes per iteration
 
 
@@ -84,6 +87,8 @@ class Mission:
     cfg: pilot.PilotConfig = dataclasses.field(default_factory=pilot.PilotConfig)
     sigma_ms: float = SIGMA_MS
     memory: int = MEMORY
+    action: str = "rate"  # "rate": climb rate cap * tanh(u); "target": a target altitude across the band, approached at cap
+    features: str = "base"  # "drift" adds, per level, where the forecast carries the balloon in 6 h and 12 h at that level
 
     def check(self) -> Mission:
         if self.task not in TASKS:
@@ -93,6 +98,8 @@ class Mission:
             raise ValueError("the fleet transfer flies the kinematic balloon and plans on the forecast")
         if not (np.isfinite(self.sigma_ms) and self.sigma_ms > 0):
             raise ValueError("sigma_ms must be positive and finite")
+        if self.action not in ACTIONS or self.features not in FEATURES:
+            raise ValueError(f"action is one of {ACTIONS}, features one of {FEATURES}")
         if self.memory < self.cfg.n_balloons:
             raise ValueError("the reading buffer must hold at least one reading per balloon")
         return self
@@ -217,6 +224,23 @@ def make_env(mission: Mission) -> Env:
         return s._replace(lat=put(s.lat, b.lat), lon=put(s.lon, b.lon), altitude_km=put(s.altitude_km, b.altitude_km),
                           hours=put(s.hours, b.hours), residual=put(s.residual, residual), count=s.count + n, last=residual)
 
+    def drift(forecast: WindField, b: State) -> jax.Array:
+        """(N, L, len(DRIFT_HOURS), 2) km (east, north) from each balloon to where the forecast wind carries it if it
+        holds each level (the simulator's step and clip): the forecast's wind toward any goal, without a planner"""
+        half, steps = 0.5, round(max(DRIFT_HOURS) / 0.5)
+        pick = jnp.array([round(h / half) - 1 for h in DRIFT_HOURS])
+
+        def one(lat, lon, hours, level):
+            def move(x, _):
+                x = clip(forecast, step(forecast, x, jnp.float32(0.0), half))
+                return x, (x.lat, x.lon)
+
+            _, (la, lo) = jax.lax.scan(move, State(lat, lon, level, hours), None, length=steps)
+            return rl._offset(lat, lon, la[pick], lo[pick])
+
+        per_level = lambda la, lo, h: jax.vmap(lambda level: one(la, lo, h, level))(forecast.altitude_km)
+        return jax.vmap(per_level)(b.lat, b.lon, b.hours)
+
     def observe(forecast: WindField, launch: Launches, s: FleetState) -> jax.Array:
         b, levels = s.balloons, forecast.altitude_km
 
@@ -235,6 +259,8 @@ def make_env(mission: Mission) -> Env:
         others = jnp.take_along_axis(pair, rotate[:, :, None], axis=1).reshape(n, 2 * (n - 1))
         parts = [altitude[:, None], left[:, None], centre, jnp.linalg.norm(centre, axis=1, keepdims=True), others,
                  mean.reshape(n, -1) / 20.0, sd, s.last / 10.0]
+        if m.features == "drift":
+            parts.append(drift(forecast, b).reshape(n, -1) / region)
         if m.task == "area":
             under = within(b.lat, b.lon, launch.cell_lat, launch.cell_lon, cfg.area_footprint_km)  # (N, C)
             total = under.sum(0)
@@ -298,7 +324,8 @@ def make_env(mission: Mission) -> Env:
 
     def obs_size(levels: int) -> int:
         extra = 2 if m.task == "area" else 6 * cfg.n_sites
-        return 5 + 2 * (n - 1) + 3 * levels + 2 + extra
+        drifts = 2 * len(DRIFT_HOURS) * levels if m.features == "drift" else 0
+        return 5 + 2 * (n - 1) + 3 * levels + 2 + extra + drifts
 
     return Env(reset, advance, metrics, obs_size)
 
@@ -306,8 +333,13 @@ def make_env(mission: Mission) -> Env:
 # --- policies ---------------------------------------------------------------------------------------------------
 
 
-def rate(mission: Mission, u: jax.Array) -> jax.Array:
-    return mission.rate_cap * jnp.tanh(u)
+def rate(mission: Mission, u: jax.Array, altitude_km: jax.Array, levels: jax.Array) -> jax.Array:
+    """The hour's climb rate (km/h) for pre-squash action u: cap * tanh(u), or with action "target" the rate toward
+    the altitude tanh(u) picks across the record's band (steer's action space, without its planner)"""
+    if mission.action == "rate":
+        return mission.rate_cap * jnp.tanh(u)
+    target = levels[0] + (levels[-1] - levels[0]) * (jnp.tanh(u) + 1.0) / 2.0
+    return jnp.clip((target - altitude_km) / mission.decide_hours, -mission.rate_cap, mission.rate_cap)
 
 
 @functools.cache
@@ -322,7 +354,7 @@ def make_evaluate(mission: Mission):
         def body(carry, _):
             obs, s = carry
             u = jnp.zeros(obs.shape[0]) if params is None else rl.policy(params, obs)[0]
-            obs, s, reward, track = env.advance(truth, forecast, launch, s, rate(mission, u))
+            obs, s, reward, track = env.advance(truth, forecast, launch, s, rate(mission, u, s.balloons.altitude_km, forecast.altitude_km))
             return (obs, s), (reward, track)
 
         (_, s), (reward, (lat, lon)) = jax.lax.scan(body, (obs, s), None, length=mission.n_decisions)
@@ -371,7 +403,7 @@ def make_ppo(mission: Mission, config: RLConfig):
             obs, s = carry
             mean, value = rl.policy(params, obs)
             u = mean + jnp.exp(params["log_std"]) * jax.random.normal(key, mean.shape)
-            nxt, s, reward, _ = env.advance(truth, forecast, launch, s, rate(mission, u))
+            nxt, s, reward, _ = env.advance(truth, forecast, launch, s, rate(mission, u, s.balloons.altitude_km, forecast.altitude_km))
             return (nxt, s), rl.Step(obs, u, rl._log_prob(u, mean, params["log_std"]), value, reward)
 
         (_, s), steps = jax.lax.scan(body, (obs, s), jax.random.split(key, mission.n_decisions))
@@ -518,11 +550,15 @@ def main(argv=None):
     parser.add_argument("--eval-every", type=int, default=50)
     parser.add_argument("--train-missions", type=int, default=2184)
     parser.add_argument("--valid-missions", type=int, default=128)
+    parser.add_argument("--action", choices=ACTIONS, default="rate", help="what the policy's output sets (Mission.action)")
+    parser.add_argument("--features", choices=FEATURES, default="base", help="observation features (Mission.features)")
+    parser.add_argument("--entropy-coef", type=float, default=FLEET_RL.entropy_coef)
+    parser.add_argument("--hidden", type=int, default=FLEET_RL.hidden)
     a = parser.parse_args(argv)
     if a.out.exists() and any(a.out.iterdir()):
         parser.error(f"refusing to overwrite {a.out}")
-    mission = Mission(a.task, sigma_ms=a.sigma_ms).check()
-    config = dataclasses.replace(FLEET_RL, envs=a.envs, iterations=a.iterations)
+    mission = Mission(a.task, sigma_ms=a.sigma_ms, action=a.action, features=a.features).check()
+    config = dataclasses.replace(FLEET_RL, envs=a.envs, iterations=a.iterations, entropy_coef=a.entropy_coef, hidden=a.hidden)
     training, validation = [sorted(p.resolve(strict=True) for p in paths) for paths in (a.train, a.valid)]
     if len(set(training + validation)) != len(training) + len(validation):
         parser.error("repeated record or training/validation overlap")
@@ -540,7 +576,7 @@ def main(argv=None):
         parser.error("altitude grid differs from the validation panel")
     manifest = {"source": a.source, "seed": a.seed, "task": a.task, "headline": HEADLINE[a.task], "train": train_info, "valid": valid_info,
                 "iterations": a.iterations, "eval_every": a.eval_every, "rl": dataclasses.asdict(config),
-                "mission": dataclasses.asdict(mission.cfg), "memory": mission.memory, "device": str(jax.devices()[0]),
+                "mission": dataclasses.asdict(mission.cfg), "memory": mission.memory, "action": mission.action, "features": mission.features, "device": str(jax.devices()[0]),
                 "jax_version": jax.__version__, "sigma_ms": a.sigma_ms, "forecast": "24h persistence rebuilt per window",
                 "episode_hours": mission.cfg.episode_hours, "decisions": mission.n_decisions,
                 "record_schedule": "one shuffled window per PPO iteration, cycle without replacement"}

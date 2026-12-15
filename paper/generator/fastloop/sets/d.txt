@@ -1,0 +1,3 @@
+/home/sps252/balloongym-transfer/fast1/records/d/2019-01-16.npz
+/home/sps252/balloongym-transfer/fast1/records/d/2019-04-16.npz
+/home/sps252/balloongym-transfer/fast1/records/d/2019-07-16.npz

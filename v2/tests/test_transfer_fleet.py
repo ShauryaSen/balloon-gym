@@ -184,3 +184,39 @@ def test_summary_pairs_sources_with_tuned_and_steer(tmp_path):
     write(tmp_path / "bad", "tuned", make_rows("targets", seeds("tuned"), lambda p, i: 0.1))
     with pytest.raises(ValueError, match="task"):
         fs.run(tmp_path / "bad", tmp_path / "out2")
+
+
+@pytest.mark.parametrize("task", ft.TASKS)
+def test_target_action_heads_for_its_altitude_and_is_scored_like_mission_scores(task, wind):
+    m = ft.Mission(task, action="target").check()
+    levels = wind.truth.altitude_km
+    lo, hi = float(levels[0]), float(levels[-1])
+    alt = jnp.array([lo, hi, (lo + hi) / 2])
+    r = ft.rate(m, jnp.array([10.0, -10.0, 0.0]), alt, levels)  # top, bottom, the middle
+    np.testing.assert_allclose(np.asarray(r), [m.rate_cap, -m.rate_cap, 0.0], atol=1e-6)
+    launches, drawn = ft.draw_launches(m, wind, [7, 8])
+    params = rl.init_params(jax.random.key(2), ft.make_env(m).obs_size(18), ft.FLEET_RL)
+    params["pi"][-1]["w"] = params["pi"][-1]["w"] * 300.0
+    values, lat, lon = ft.make_evaluate(m)(params, wind.truth, wind.earlier, launches)
+    hours = m.step_hours * np.arange(1, m.samples + 1)
+    for i, launch in enumerate(drawn):
+        ref = pilot.score(task, m.cfg, launch, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
+        assert float(values[ft.HEADLINE[task]][i]) == pytest.approx(ref[ft.HEADLINE[task]], abs=1e-5)
+
+
+def test_drift_features_point_where_the_forecast_carries_each_level(wind):
+    base, m = ft.Mission("targets"), ft.Mission("targets", features="drift")
+    launches, _ = ft.draw_launches(m, wind, [9])
+    launch = ft.take(launches, 0)
+    obs0, _ = ft.make_env(base).reset(wind.truth, wind.earlier, launch)
+    obs, s = ft.make_env(m).reset(wind.truth, wind.earlier, launch)
+    assert obs.shape[1] == ft.make_env(m).obs_size(18) == obs0.shape[1] + 18 * 2 * 2
+    np.testing.assert_array_equal(np.asarray(obs[:, : obs0.shape[1] - 6 * m.cfg.n_sites]), np.asarray(obs0[:, : obs0.shape[1] - 6 * m.cfg.n_sites]))
+    # balloon 0 at level 3 for 12 h in half-hour steps of the forecast, as the simulator flies it
+    b = jax.tree.map(lambda a: a[0], s.balloons)
+    x = b._replace(altitude_km=wind.earlier.altitude_km[3])
+    for _ in range(24):
+        x = pilot.clip(wind.earlier, pilot.step(wind.earlier, x, jnp.float32(0.0), 0.5))
+    want = rl._offset(b.lat, b.lon, x.lat, x.lon) / m.cfg.region_radius_km
+    got = np.asarray(obs[0, obs0.shape[1] - 6 * m.cfg.n_sites:][: 18 * 4]).reshape(18, 2, 2)[3, 1]
+    np.testing.assert_allclose(got, np.asarray(want), atol=1e-4)
