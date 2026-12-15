@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from balloongym.sim.degrade import error_size
 from balloongym.sim.fidelity import LAUNCH_BAND
 from balloongym.sim.wind import is_global
 from balloongym.tasks import Task
@@ -258,14 +259,17 @@ def _fit_belief(wind: Wind, lat_band: tuple[float, float], stale_hours: float) -
 
 
 def fit_task(task: Task, wind: Wind, kernel: str = "default", keep_sigma: bool = False) -> Task:
-    """The task with its belief's kernel: unchanged for "default"; fitted to `wind` for "fit". On the fleet tasks
-    the fit sets the forecast error's size too, unless keep_sigma (the caller chose a size)"""
+    """The task with its belief's kernel: unchanged for "default"; fitted to `wind` for "fit". The fit sets the
+    forecast error's size too (station keeping: the wind's own error in the launch band), unless keep_sigma"""
     if kernel not in KERNELS:
         raise ValueError(f"kernel is one of {KERNELS}, not {kernel!r}")
     if kernel == "default":
         return task
     if task.name == "station_keeping":
-        return dataclasses.replace(task, kernel=station_kernel(wind))
+        fitted = dataclasses.replace(task, kernel=station_kernel(wind))
+        if keep_sigma:
+            return fitted
+        return dataclasses.replace(fitted, belief=dataclasses.replace(task.belief, sigma=float(error_size(wind.truth, wind.earlier, LAUNCH_BAND))))
     fitted = fit_belief(wind, task.task.lat_band)
     if keep_sigma:
         fitted.pop("sigma")

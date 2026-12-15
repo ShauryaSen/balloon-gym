@@ -17,3 +17,9 @@ def test_golden_numbers_unchanged(part):
     assert set(got) == set(EXPECTED[part])
     for key, want in EXPECTED[part].items():
         np.testing.assert_allclose(got[key], want, rtol=1e-6, atol=1e-9, err_msg=f"{part}.{key}")
+
+
+def test_fixing_the_forecast_scale_changed_nothing_else():
+    got = golden.measured_sigma()
+    for key, want in EXPECTED["before_fixed_sigma"].items():
+        np.testing.assert_allclose(got[key], want, rtol=1e-6, atol=1e-9, err_msg=key)

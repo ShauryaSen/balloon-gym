@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import jax
@@ -47,9 +48,7 @@ from balloongym.sim import rl, station_env
 from balloongym.sim.belief import MeasuredKernel, Readings, read
 from balloongym.sim.cells import keys
 from balloongym.sim.config import TaskConfig
-from balloongym.sim.degrade import error_size
 from balloongym.sim.dynamics import State, clip, distance_km, step
-from balloongym.sim.fidelity import LAUNCH_BAND
 from balloongym.sim.fleet import Mission, draw_mission
 from balloongym.sim.qrdqn import Missions as StationMissions
 from balloongym.sim.qrdqn import missions as station_missions
@@ -57,7 +56,7 @@ from balloongym.sim.wind import WindField, wind_at
 from balloongym.tasks import Task
 from balloongym.wind import Wind
 
-MEASURED_KERNEL = str(__import__("pathlib").Path(__file__).parent / "sim" / "data" / "measured-kernel-2026-11-18.json")
+MEASURED_KERNEL = str(Path(__file__).parent / "sim" / "data" / "measured-kernel-2026-11-18.json")
 TEST_SEEDS = tuple(range(32))  # the sweeps' seeds: every result so far is on these
 TRAIN_SEED_OFFSET = 100_000  # RLConfig.seed_offset and QR-DQN's: training never sees a test launch
 REWARD_KM = 1000.0
@@ -209,11 +208,11 @@ READINGS_SPAN_HOURS = 14.4  # the latest 48 of them
 
 def station_config(task: Task, wind: Wind, per_balloon: bool = True) -> station_env.EnvConfig:
     """station_env's settings for a task: its defaults at 3 min steps; at another step the same reading interval
-    and the same span of readings in hours. A fleet keeps that many readings per balloon in one shared buffer."""
-    sigma = error_size(wind.truth, wind.earlier, LAUNCH_BAND)  # 1x: the forecast's own error in the launch band
+    and the same span of readings in hours. A fleet keeps that many readings per balloon in one shared buffer. The
+    correction's scale is the task's fixed sigma, never the wind's own error."""
     thin = max(1, round(READING_EVERY_MINUTES / task.step_minutes))
     memory = max(4, round(READINGS_SPAN_HOURS * 60.0 / (thin * task.step_minutes)))
-    return station_env.EnvConfig(task.balloon, MeasuredKernel.load(task.kernel or MEASURED_KERNEL), sigma=sigma, radius_km=task.radius_km,
+    return station_env.EnvConfig(task.balloon, MeasuredKernel.load(task.kernel or MEASURED_KERNEL), sigma=task.belief.sigma, radius_km=task.radius_km,
                                  n_moves=task.n_moves, thin=thin, memory=memory * (task.n_balloons if per_balloon else 1))
 
 

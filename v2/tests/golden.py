@@ -92,6 +92,20 @@ def training_losses() -> dict:
     return out
 
 
+def measured_sigma() -> dict:
+    """Station keeping with the correction's scale set to the wind's own error, as env.station_config read it before
+    the scale was fixed at FORECAST_SIGMA_MS: these must equal the numbers recorded before that change"""
+    from balloongym.sim.degrade import error_size
+    from balloongym.sim.fidelity import LAUNCH_BAND
+
+    wind = station_wind()
+    task = make_task("station_keeping", sigma_ms=float(error_size(wind.truth, wind.earlier, LAUNCH_BAND)))
+    small = qrdqn.QRConfig(layers=2, hidden=32, envs=4, warmup=16, replay=2000, batch=8, learning_rate=1e-3)
+    _, curve = train_qrdqn(task, wind, small, seed=0, steps=40, chunk=20, eval_every=40, train_missions=8, log=lambda r: None)
+    return {"mpc": benchmark.evaluate(task, wind, "mpc", seeds=range(3))["value"].tolist(), "qrdqn_loss": [r["loss"] for r in curve],
+            "qrdqn_valid": curve[-1]["validation_twr50"]}
+
+
 PARTS = {"station": station_scores, "legacy": legacy_scores, "fleet": fleet_scores, "training": training_losses}
 
 if __name__ == "__main__":
@@ -102,4 +116,6 @@ if __name__ == "__main__":
         began = time.time()
         result[name] = part()
         print(name, round(time.time() - began, 1), "s", result[name], flush=True)
+    old = json.loads((HERE / "golden.json").read_text())
+    result["before_fixed_sigma"] = old.get("before_fixed_sigma") or measured_sigma()
     (HERE / "golden.json").write_text(json.dumps(result, indent=1) + "\n")

@@ -30,6 +30,7 @@ from balloongym.sim.config import BalloonConfig, BeliefConfig, PlannerConfig, Ta
 TASKS = ("station_keeping", "reach", "max_distance", "waypoints")
 OBJECTIVE = {"station_keeping": "station", "reach": "reach", "max_distance": "escape", "waypoints": "targets"}
 FLEET_HORIZON = 20  # ExperimentConfig.new_objective_horizon: the sweep's MPC horizon for the fleet objectives
+FORECAST_SIGMA_MS = 3.2  # the forecast error's size, m/s per component (a day-old forecast): fixed, never read from a record
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,8 @@ FLEET_HORIZON_HOURS = FLEET_HORIZON * 3.0  # 60 h
 def make_task(name: str, n_balloons: int = 1, sigma_ms: float | None = None, starts: str = "spread",
               step_minutes: float | None = None, sharing: str = "shared", planning: str = "joint", physics: str = "kinematic",
               day_of_year: float = 181.0, **task_overrides) -> Task:
-    """A benchmark task. `sigma_ms` sets the fleet tasks' forecast error (default 3.2 m/s, a day-old forecast).
+    """A benchmark task. `sigma_ms` is the forecast error's size (default FORECAST_SIGMA_MS): the error drawn on the
+    fleet tasks, and the scale of the belief's correction on station keeping.
     `starts` is "spread" (each launch at its own time in the record) or "zero" (all at the record's first hour,
     as the sweeps). `step_minutes` is the time between actions (default STEP_MINUTES): the episode keeps its
     length in hours, the climb cap its rate in km per hour, and the reference MPC its horizon and replanning
@@ -115,7 +117,7 @@ def make_task(name: str, n_balloons: int = 1, sigma_ms: float | None = None, sta
     if abs(moves - round(moves)) > 1e-6:
         raise ValueError(f"a {minutes:g} min step does not divide the {EPISODE_HOURS[name]:g} h episode")
     moves, hours = round(moves), minutes / 60.0
-    belief = BeliefConfig() if sigma_ms is None else dataclasses.replace(BeliefConfig(), sigma=sigma_ms)
+    belief = dataclasses.replace(BeliefConfig(), sigma=FORECAST_SIGMA_MS if sigma_ms is None else float(sigma_ms))
     if name == "station_keeping":
         balloon, planner, task = fidelity.configs(fidelity.Cell("mpc", 0, "truth", 0.0, 1.0, fidelity.BASE_HORIZON_HOURS, "base"))
         if minutes != STEP_MINUTES[name]:
