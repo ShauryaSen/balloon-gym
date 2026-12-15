@@ -155,3 +155,12 @@ Goal: calibrated cBottle on era5_1y's 24 start dates (2019-MM-first and last ten
 - **Cost (measured from today's identical jobs, RTX 6000 Ada, same code and weights; not re-timed).** Matrix fit = one block-0 round: 1098–1112 GPU-s (997253, 997254, 999647), 0.31 GPU-h. Full 240-h window: 4038 GPU-s (999648), 1.12 GPU-h. Training: 0.92–1.09 GPU-h per seed (13394, cbottle_calibrated), 4.9 GPU-h for 5 seeds.
 - **Full job: 9 matrices 2.8 + 24 windows 26.9 + training 4.9 = 34.6 GPU-h, about 37.5 with v2's 9% preemption loss (assumed). Over the 30 GPU-h cap, so nothing was submitted on GPU.** Window generation dominates. Dropping the nine fits (shifted matrix R_m,1 with no block-0 round) still gives 31.8.
 - Done at no GPU cost: CPU job 22023 (dean-compute-02, 2 min 19 s, completed; local 2007–2019 pool, 474 windows, no 2020–2022 files present) computed the ERA5 2007–2019 targets for months 2, 3, 5, 6, 8–12 into `cbottle/calibrated/targets/`. `era5_months.py` gained an optional month list; with it the all-month matrix is not rewritten. Pool check: CPU job 21973.
+
+## How the 2022 station-keeping scores will be read · written Dec 15 ~15:00 ET, before any v2 arm is scored on 2022
+
+Fixed by the main thread with the author's agreement, before opening 2022 for the v2 arms (limited, era5_1y/3y/6y, archive, gp_fitted_24/312, cBottle original, tuned, calibrated, calibrated_24). All arms are scored once, together, with the final checkpoint rule of v1. Nothing is retrained afterwards.
+
+- ERA5 arms are the reference ceiling: the test weather is ERA5, so no generator is expected to beat them. They are reported as "real historical weather", not as a competitor the generator must beat.
+- Generator claim to be tested: calibrated cBottle scores above every other generated source (gp_fitted_24, gp_fitted_312, cBottle original, cBottle tuned), mean over 5 seeds, with the per-seed values and SD shown. If the gap to gp_fitted is inside the seed spread, the text says "comparable to", not "beats".
+- Amount-of-data question: if more ERA5 years or more generated windows raise 2022 hours by more than the seed spread where they did not on 2021, that is reported as a regime-coverage effect and broken down by QBO phase (Jan–Aug vs Sep–Dec 2022). If not, the paper says that amount of training weather did not matter beyond three windows under this protocol.
+- 2021 validation and 2022 test numbers are both shown for every arm.
