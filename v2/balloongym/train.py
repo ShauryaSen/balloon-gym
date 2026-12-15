@@ -25,7 +25,7 @@ from balloongym.missions import HEADLINE, Mission, make_env, make_evaluate, rate
 from balloongym.sim import qrdqn, rl
 from balloongym.sim.config import RLConfig
 from balloongym.sim.qrdqn import QRConfig
-from balloongym.tasks import Task
+from balloongym.tasks import FORECAST_SIGMA_MS, Task
 from balloongym.wind import Wind
 
 VALIDATION_SEED_OFFSET = 200_000  # checkpoints are chosen on these, never on the test seeds
@@ -58,35 +58,12 @@ def qr_for_step(config: QRConfig, step_minutes: float) -> QRConfig:
                            explore_phase=max(1, round(config.explore_phase / ratio)))
 
 
-def train_qrdqn(task: Task, wind: Wind, config: QRConfig = QRConfig(), seed: int = 0, steps: int = 200_000, chunk: int = 500,
+def train_qrdqn(task: Task, wind: Wind, config: QRConfig = QRConfig(), seed: int = 0, steps: int = 200_000, chunk: int = 480,
                 eval_every: int = 5000, train_missions: int = 2048, log=print) -> tuple[list, list[dict]]:
-    """QR-DQN on station keeping, as scripts/train_qrdqn.py runs it: `steps` vector steps of config.envs
-    balloons, validated on 64 launches every `eval_every`. Returns the best-on-validation weights and the curve."""
-    if task.name != "station_keeping" or task.n_balloons != 1:
-        raise ValueError("QR-DQN is BLE's station-keeping agent, one balloon")
-    if task.physics != "kinematic" or task.sharing != "shared":
-        raise ValueError("the simulator's trainers fly the kinematic balloon with the shared belief; train on the Gymnasium "
-                         "environment (balloongym.gym_env, any RL library) for physics='ble' or sharing='own'")
-    config = qr_for_step(config, task.step_minutes)
-    env = StationEnv.build(task, wind)
-    train = missions_for(task, wind, range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + train_missions))
-    valid = missions_for(task, wind, range(VALIDATION_SEED_OFFSET, VALIDATION_SEED_OFFSET + 64))
-    start, run = qrdqn.make(config, env.config, wind.truth, wind.earlier, train)
-    key = jax.random.key(seed)
-    carry = start(jax.random.fold_in(key, 0))
-    curve, best, best_params, began = [], -1.0, None, time.time()
-    for done in range(0, steps, chunk):
-        carry, (reward, loss) = run(carry, jax.random.fold_in(key, done + 1), chunk)
-        row = {"vector_steps": done + chunk, "transitions": (done + chunk) * config.envs, "reward": float(jnp.mean(reward)),
-               "loss": float(loss[-1]), "minutes": (time.time() - began) / 60}
-        if (done + chunk) % eval_every == 0 or done + chunk >= steps:
-            v = float(jnp.mean(qrdqn.evaluate(carry[0].params, config, env.config, wind.truth, wind.earlier, valid)))
-            row["validation_twr50"] = v
-            if v > best:
-                best, best_params = v, jax.tree.map(np.asarray, carry[0].params)
-        curve.append(row)
-        log(row)
-    return best_params, curve
+    """(the best-on-validation weights, the curve): train_transfer on one wind, validated on 64 launches of the same
+    wind every `eval_every` of `steps` vector steps of config.envs balloons"""
+    return train_transfer(task, [wind], [wind], config, seed=seed, steps=steps, chunk=chunk, eval_every=eval_every,
+                          train_missions=train_missions, valid_missions=64, sigma_ms=task.belief.sigma, log=log)
 
 
 def transfer_seeds(offset: int, count: int, records: int) -> list[list[int]]:
@@ -98,8 +75,9 @@ def transfer_seeds(offset: int, count: int, records: int) -> list[list[int]]:
 
 def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: int, steps: int, chunk: int = 40,
                    eval_every: int = 5000, train_missions: int = 2048, valid_missions: int = 128,
-                   sigma_ms: float = 3.2, log=print, checkpoint=None) -> tuple[list, list[dict]]:
-    """Single-balloon station keeping with an independent weather panel for model selection.
+                   sigma_ms: float = FORECAST_SIGMA_MS, log=print, checkpoint=None) -> tuple[list, list[dict]]:
+    """(the best-on-validation weights, the curve): QR-DQN on station keeping with an independent weather panel for
+    model selection, the paper's loop.
 
     Training and validation are sequences of Wind objects. Only the active training record
     participates in a step. Change records at episode boundaries, never between a launch and
@@ -107,9 +85,9 @@ def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: 
     target network, optimizer and replay across windows. Save weights via checkpoint(name,
     params) on validation improvement and at the final step. The caller checks record dates.
     """
-    if (task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic"
-            or task.sharing != "shared" or task.starts != "spread"):
-        raise ValueError("transfer requires a single kinematic station balloon with spread starts")
+    if task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic" or task.sharing != "shared":
+        raise ValueError("QR-DQN trains one kinematic station-keeping balloon with the shared belief; train on the Gymnasium "
+                         "environment (any RL library) for physics='ble' or a fleet")
     if min(steps, chunk, eval_every) <= 0 or train_missions > VALIDATION_SEED_OFFSET - TRAIN_SEED_OFFSET:
         raise ValueError("invalid training budget or overlapping mission seeds")
     config = qr_for_step(config, task.step_minutes)
