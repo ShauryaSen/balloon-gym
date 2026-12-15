@@ -1,312 +1,169 @@
 # balloongym
 
-Stratospheric balloon control as reinforcement-learning environments. A balloon can't steer. It can only change
-altitude, and the wind at each altitude blows a different way. The controller gets a forecast of that wind,
-which is wrong the way real forecasts are, and corrects it with what the balloon measures. The balloon flies in
-the true wind.
-
-balloongym is the project's simulator (`balloongym/sim`, a snapshot of `balloon_sim`) with a Gymnasium API, a
-JAX API and a benchmark on top. Every environment step, controller, belief and trainer is the simulator's own
-code.
-
-## Tasks
-
-The benchmark focuses on station keeping, fleet area coverage and targeted observation. Station keeping is
-implemented. A station-keeping fleet guards **one point**. Area coverage measures how much of a region
-the fleet covers over time. Targeted observation counts visits during specified time windows. Both run in the [fleet pilot](MISSIONS.md).
-
-The table lists the environments you can run today. Reach, MaxDistance and Waypoints remain available for
-earlier experiments. Point-to-point navigation (Reach) is on hold for the benchmark.
-
-| ID | task | step | score |
-|---|---|---|---|
-| `BalloonGym/StationKeeping-v0` | stay within 50 km of a point for 2 days | 3 min, up/stay/down | time within 50 km (TWR50) |
-| `BalloonGym/Reach-v0` | get within 200 km of a goal 2,000 km downwind, and soon | 3 h, climb in [-1, 1] | summed distance to the goal (km) |
-| `BalloonGym/MaxDistance-v0` | get as far from launch as possible | 3 h | summed distance from launch (km) |
-| `BalloonGym/Waypoints-v0` | visit three points in a 2,000 km downwind chain | 3 h | summed distance to unvisited points (km) |
-
-Each has a `Fleet-v0` version (`StationKeepingFleet-v0`, `ReachFleet-v0`, ...) with four balloons sharing one
-belief and one reward. In fleet station keeping the station is held while any balloon is within 50 km.
-
-Every task takes `step_minutes`, the time between actions. The defaults are 3 min for station keeping and 3 h for
-the others; 30 or 60 min works for all four. The episode, climb rate and reference MPC keep their lengths in hours.
-
-Station keeping is in BLE's form: Pasetsky et al.'s control setup, and BLE's observation, reward and agent
-(DESIGN 54, 57). The other three are the sweep's fleet objectives: 50 moves of 3 h, launches between 20N and
-50N (DESIGN 45, 47, 48).
+A benchmark for controlling stratospheric balloons. A balloon can't steer. It can only change altitude, and the
+wind at each altitude blows a different way. A controller gets a forecast of that wind, which is wrong the way real
+forecasts are, and corrects it with what the balloons measure. The balloons fly in the true wind: historical ERA5
+reanalysis, not real flights.
 
 ## Install
 
 ```bash
-pip install -e ".[dev]"      # from this folder; add ",records" to build ERA5 records, ",gpu" for CUDA, ",nvidia" for cBottle files
-pytest                       # balloongym's tests, then the simulator's own (tests/sim)
+pip install -e ".[dev]"     # from this folder; add ",gpu" for CUDA
+pytest -m fast              # the contributors' subset, under a minute
+pytest                      # everything, about 15 minutes on a laptop CPU
 ```
 
-## Gymnasium
+## In 25 lines
 
 ```python
-import gymnasium as gym
-import balloongym  # registers the environments
+import jax.numpy as jnp
+import balloongym as bg
 
-env = gym.make("BalloonGym/Reach-v0")
-obs, info = env.reset(seed=0)
-done = False
-while not done:
-    obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
-    done = terminated or truncated
-print(info)  # {"cost_km": ..., "score": ...}
+task = bg.task("station_keeping")                 # or "area_coverage", "targeted_observation"
+wind = bg.synthetic(hours=120, step_hours=6, levels=18, lat=(-30, 30), resolution_deg=10)   # or bg.load("record.npz")
+
+def toward_station(obs):                          # one observation -> bg.UP, bg.STAY or bg.DOWN
+    angle = obs[7:].reshape(-1, 3)[:, 1]          # per level: 0 if its wind blows straight to the station
+    best = jnp.argmin(angle) - angle.shape[0] // 2
+    return jnp.where(best > 0, bg.UP, jnp.where(best < 0, bg.DOWN, bg.STAY))
+
+for controller in ("drift", toward_station):      # the same launches for every controller
+    res = bg.evaluate(task, wind, controller, seeds=range(8))
+    print(controller, bg.summary(res["score"]))   # mean, IQM, 95% bootstrap interval
+
+# the paper's test: 384 launches of 2022, scored exactly as the paper scores them
+res = bg.evaluate_split(task, toward_station, "test2022", records="records/era5_test_coarse")
 ```
 
-`examples/quickstart.py` flies each task and saves a picture of each.
+`examples/quickstart.py` runs this on all three tasks in a few seconds.
 
-For many episodes at once, a vector environment steps the whole batch in one JAX call:
+## Tasks
 
-```python
-envs = gym.make_vec("BalloonGym/Reach-v0", num_envs=256, vectorization_mode="vector_entry_point", wind="train")
-obs, info = envs.reset(seed=0)                                    # (256, obs_size)
-obs, reward, terminated, truncated, info = envs.step(envs.action_space.sample())
-```
-
-| argument | default | |
+| task | the fleet | score (`res["score"]`, higher is better) |
 |---|---|---|
-| `wind` | `"synthetic"` | a split (`"train"`, `"test"`, `"season"`, or `"sweep"`), a path to an ERA5 `.npz` record, or a `balloongym.Wind` |
-| `step_minutes` | the task's | time between actions: 1 to 60 for station keeping, 30 to 360 for the others |
-| `n_balloons` | `1` | a fleet sharing one belief and reward (station keeping: coverage) |
-| `sigma_ms` | `3.2` | the forecast error's size on the fleet tasks, m/s per component (3.2 is a day-old forecast) |
-| `learns` | `True` | whether the belief takes the balloons' readings |
-| `view` | `"column"` | what of the field the fleet observation shows: `"column"`, `"patch"` or `"ahead"` (DESIGN 52) |
-| `action` | `"continuous"` | fleet tasks: a climb in [-1, 1] of the cap, or `"discrete"` (0 up, 1 stay, 2 down) |
-| `launches` | `256` | training launches `reset()` draws from (seeds 100,000 up) |
-| `test` | `False` | draw from the 32 test launches instead |
-| `starts` | `"spread"` | each launch at its own time in the record; `"zero"`: all at hour 0, as the sweeps |
-| `task_kwargs` | | any simulator `TaskConfig` field, e.g. `{"distance_km": 1000, "n_moves": 30}` |
+| `station_keeping` | one balloon, an action every 3 min (up, stay, down), 48 h | fraction of time within 50 km of the station (TWR50) |
+| `area_coverage` | four balloons launched on a 250 km ring inside a 500 km disk centred between 10S and 10N, a climb rate per balloon every hour, 48 h | the time-mean share of the disk under some balloon's 100 km footprint (25 km cells) |
+| `targeted_observation` | the same fleet | the share of (site, open window) slots seen within 50 km: 8 sites, each open 6 h in every 12 h |
 
-## The forecast and the belief
+Station keeping is in BLE's form (Pasetsky et al.'s control setup; BLE's observation, reward and agent). The fleet
+tasks' launches, controllers and environment are `balloongym.missions`; their settings are
+`missions.PilotConfig` (`bg.task("area_coverage", n_balloons=2)`).
 
-The forecast is what the controller is told the wind is. The belief is the forecast corrected by what the
-balloons measure.
+**The forecast and the belief.** The forecast is persistence: the true wind 24 h earlier. Every so often each
+balloon reads the true wind where it is. The belief is the forecast corrected by the latest readings through a
+Gaussian process with a kernel measured on real forecast error. The correction's scale is fixed at
+`bg.tasks.FORECAST_SIGMA_MS` = 3.2 m/s for every task; it is never read from the wind being flown.
 
-**Fleet tasks.**
-- The forecast is the truth minus a smooth random error. The error is a Gaussian process with the kernel
-  fitted to a day-old forecast's error on ERA5: 544 km across, 1.3 km in altitude, 9.1 h in time.
-- Every move, each balloon reads the true wind where it is. The belief is the GP posterior mean given every
-  reading so far:
+## The test and validation launches
 
-  `belief(x) = forecast(x) + k(x, X) K^-1 (reading(X) - forecast(X))`
+`balloongym.splits` fixes them. Every controller and every task flies the same launches.
 
-  Near a reading, in place, altitude and time, the belief is close to the truth. The correction fades over the
-  kernel's lengths.
-- The observation gives the belief's wind at every level of the balloon's column. A reading says little about
-  levels more than a kilometre or two from where it was taken, so a correction mostly helps the levels close
-  to the balloon.
-- `learns=False` sets the readings aside, and the belief is the raw forecast.
+| split | windows | launches |
+|---|---|---|
+| `test2022` | 12 windows of ERA5 2022, one per month, each 240 h from 00 UTC on the 16th | 32 per window, seeds 32 (m - 1) + i in month m: **384** |
+| `valid2021` | the same 12 windows in 2021 | **128**, seeds 200,000 to 200,127 split across the windows |
 
-**Station keeping.**
-- The forecast is persistence: the wind 24 h earlier (the record's own, or built by `wind.persistence`).
-- The correction uses the kernel measured on eight weeks of real forecast error (DESIGN 57). It reaches about
-  twice as far sideways as the fitted one and has its own altitude structure.
-- The belief uses the latest 48 readings, one every 18 min.
-- The observation gives each level's corrected mean, as BLE's features, and its uncertainty.
+A launch is fixed by its seed and its window: start time, place, station or region, balloons, sites. Choose
+checkpoints and settings on `valid2021` only; score `test2022` once. Training uses other years and seeds from
+100,000 up.
 
-## Controllers and scoring
+Each window is one record file, `era5_tropics_<YYYY-MM>_l18_6h.npz`: 1°, 30S to 30N, all longitudes, 18 levels
+(14.3 to 20.2 km), 6-hourly. `scripts/transfer_records.py` builds them from ERA5 (the records are not bundled);
+`evaluate_split(..., records=folder)` reads them from `folder`.
+
+## Your controller
+
+A controller is a function of one observation that JAX can trace (`jax.numpy`, no Python `if` on values). The
+benchmark flies it on the paper's flight.
+
+- **Station keeping:** `obs` has 112 entries (18 levels); `bg.station_features(18)` names them. Return `bg.UP`,
+  `bg.STAY` or `bg.DOWN`.
+- **Fleet tasks:** `obs` is (balloons, features), one row per balloon (`missions.make_env` describes it; column 0 is
+  altitude across the band, -1 to 1). Return a climb per balloon in [-1, 1] of the 1.1 km per 3 h rate.
+
+Built-in controllers: `"drift"` (never changes altitude) on every task, `"steer"` (the hand-written hourly rule on
+the uncorrected forecast) on the fleet tasks, `"mpc"` on station keeping. Trained policies: `"qrdqn"` with
+`params=` and `qr_config=SETUP_C` (`balloongym.train`) on station keeping, `"ppo"` with `params=` on the fleet tasks.
+
+A controller that keeps its own state, or Python code that JAX can't trace, flies the Gymnasium environment
+(below) for station keeping.
+
+## Your wind
+
+Any wind is arrays in the record layout: `u`, `v` of shape (time, altitude, lat, lon) in m/s, and `hours`,
+`altitude_km`, `latitude`, `longitude`. Optional `forecast_u`, `forecast_v` give the forecast; otherwise it is
+persistence.
 
 ```python
-from balloongym import benchmark, make_task, synthetic
-
-task, wind = make_task("station_keeping"), synthetic()
-coast = benchmark.evaluate(task, wind, "coast")       # the 32 test launches
-mpc = benchmark.evaluate(task, wind, "mpc")
-benchmark.summary(coast["value"])
-benchmark.summary(mpc["value"])                       # mean, IQM, 95% bootstrap interval
+wind = bg.from_arrays(my_model(seed=0))   # a dict of those arrays
+bg.save("mine.npz", wind)                 # bg.load("mine.npz") reads it back unchanged
 ```
 
-Every controller is flown by the simulator's `fleet.fly` on the sweeps' test seeds and keys. Launch, forecast
-error and flight are the same for every controller, and results compare with the sweep results.
+A regional box works as well as a global field. To train on new weather every few episodes, wrap the model as
+`balloongym.sources.Generator(my_model)` and pass it as `wind=` to the Gymnasium environment.
+`examples/my_wind.py` is a complete example.
 
-| controller | |
-|---|---|
-| `coast` | never changes altitude (the floor) |
-| `fixed_plan` | plans the whole flight once on the forecast, then flies it blind |
-| `greedy` | the same MPC looking only 3 h ahead |
-| `mpc` | the sweep's MPC (Myles's planner): replans on the belief, the forecast corrected by readings |
-| `mpc_blind` | the same, readings set aside |
-| `mpc_truth` | the same planner on the true wind |
-| `hindsight` | knows the true wind, plans the whole remaining flight every move (the ceiling; fleet tasks) |
-| `ppo` | a trained PPO policy (`train_ppo`) |
-| `qrdqn` | a trained QR-DQN policy (`train_qrdqn`, station keeping) |
+## Your task
 
-Higher raw `value` ranks first. For station keeping, TWR50 is the fraction of time
-within 50 km. A fleet holds the station while at least one balloon is inside. For travel tasks the value
-is minus the summed cost (km). The summary table also reports each trained policy seed's mean and the
-standard deviation across seeds.
-
-## Wind records and splits
-
-`scripts/make_record.py --month 2021-07` builds a month of ERA5 (model levels 49 to 66, from Google's public
-ARCO copy) into `$BALLOONGYM_RECORDS`: a tropical record for station keeping and a global one for the fleet tasks.
-The benchmark's splits are months (`balloongym.records.PERIODS`): train July 2021, test July 2022, season January
-2022. Every launch starts at its own time in the month, fixed by its seed, so every controller flies the same
-launch at the same time.
-
-```bash
-python scripts/evaluate.py --task reach --controller mpc --split test --seeds 0-31
-```
-
-## Running the whole benchmark
-
-`balloongym/protocol.py` lists every run: the reference controllers on every test launch, PPO and QR-DQN over 5
-seeds, and the settings (control, season, forecast shift, fleet). `scripts/submit.py` sends it to Slurm, and
-`scripts/summarise.py` turns the rows into tables. On Unicorn, follow `UNICORN.md`. On a laptop, the whole pipeline
-runs small on synthetic wind:
-
-```bash
-python scripts/submit.py --smoke --wind synthetic --local --settings control
-```
+A fleet task is a score of the flown tracks. `missions.flights(task, wind, controller, seeds)` flies any
+controller on the benchmark's launches and returns each launch and its flight (`lat`, `lon` of shape (samples,
+balloons), `hours` after launch). Write `score(launch, flight) -> float`. `examples/my_task.py` adds "time in
+region" in 15 lines. A task that needs its own observation or reward for learning adds a branch to
+`missions.make_env`'s `observe` and `account`, as area coverage and targeted observation do.
 
 ## Training
 
-```bash
-python scripts/train_ppo.py --task reach --out policies/reach.pkl
-python scripts/evaluate.py --task reach --controller ppo --params policies/reach.pkl
-
-python scripts/train_qrdqn.py --out runs/qrdqn/seed0
-python scripts/evaluate.py --task station_keeping --controller qrdqn --params runs/qrdqn/seed0/params_best.npz
+```python
+from balloongym.train import SETUP_C, FLEET_RL, train_transfer, train_fleet
 ```
 
-- **PPO** is `sim/rl.py`: one policy shared by every balloon, PPO's usual settings (`RLConfig`), untuned.
-- **QR-DQN** is `sim/qrdqn.py`, BLE's published recipe (`QRConfig`).
-- Both train on launches from seed 100,000 up, never the test seeds. QR-DQN keeps the weights that do best on
-  validation launches (seed 200,000 up).
+- **Station keeping: QR-DQN**, BLE's recipe (`sim/qrdqn.py`). `train_transfer` is the paper's loop: one shuffled
+  weather window at a time, the checkpoint chosen on a validation panel. `SETUP_C` is the paper's network (3
+  layers of 256, learning rate 5e-5); `QRConfig()` is BLE's own (8 layers of 600). `scripts/transfer_train.py` runs it.
+- **Fleet tasks: PPO** with one policy shared by the fleet. `train_fleet` trains it, the checkpoint chosen on a
+  validation panel. `scripts/transfer_fleet_train.py` runs it.
 
-## JAX
+## Gymnasium and JAX
 
 ```python
-import jax
-from balloongym import FleetEnv, make_task, synthetic, missions_for
-
-wind, task = synthetic(), make_task("reach", n_balloons=4)
-env = FleetEnv(task)
-launches = missions_for(task, wind, range(100_000, 100_256))
-obs, state = env.reset(wind.truth, launches, jax.random.key(0))
-obs, state, reward, terminated, truncated, info = env.step(wind.truth, state, action)  # action (4,) in [-1, 1]
+import gymnasium as gym
+env = gym.make("BalloonGym/StationKeeping-v0", wind="synthetic")
+obs, info = env.reset(seed=0)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())   # info["score"]: TWR50 so far
 ```
 
-`reset` and `step` are pure and jitted, so `jax.vmap` runs many episodes at once. `StationEnv` is the same for
-station keeping.
+`gym.make_vec(..., vectorization_mode="vector_entry_point")` steps a batch in one JAX call. `balloongym.env`
+(`StationEnv`, `FleetEnv`) and `missions.make_env` are the same environments as pure JAX functions, for `jit` and
+`vmap`. `gym_env.py`'s docstring lists the keyword arguments.
 
-## Wind
+## Also in the package
 
-`balloongym.load(path)` reads the project's ERA5 records: an `.npz` with `u`, `v` of shape
-(time, altitude, lat, lon) and `hours`, `altitude_km`, `latitude`, `longitude`, plus `forecast_u` and
-`forecast_v` if the record carries its persistence forecast.
+These predate the benchmark's three tasks and stay for the earlier experiments:
 
-`balloongym.synthetic()` is a global field for tests and getting started. It has winds that turn with
-altitude, but it is not a model of real weather.
-
-**Any wind, for training or testing.** `wind=` takes a split, a record path, a `Wind`, a list of records (a
-pool, flown in turn) or a wind source from `balloongym.sources`. A generative model plugs in through one
-function, `sample(i)`, that returns chunk i of its weather as a `Wind` or as a record's arrays:
-
-```python
-from balloongym import sources
-
-gen = sources.Generator(lambda i: my_model.generate(seed=i))     # chunk i+1 is made while chunk i flies
-env = gym.make("BalloonGym/StationKeeping-v0", wind=gen, wind_every=64, kernel="fit")
-envs = gym.make_vec("BalloonGym/Reach-v0", num_envs=256, vectorization_mode="vector_entry_point", wind=gen)
-```
-
-`wind_every` is how many episodes fly in one chunk before the next. Every chunk needs the same grid shape.
-
-**Earth2Studio and PhysicsNeMo.** `balloongym.earth2` turns any Earth2Studio data source (`source(time,
-variable) -> DataArray`: CBottle3D, ARCO_ERA5, GFS, ...) into such a generator, with no earth2studio import in
-balloongym:
-
-```python
-from earth2studio.data import ARCO_ERA5, CBottle3D
-from balloongym import earth2
-
-gen = earth2.generator(ARCO_ERA5(), start=datetime(2022, 7, 1), chunk_hours=168, levels=earth2.MODEL_BAND)
-cbottle = CBottle3D.load_model(CBottle3D.load_default_package(), seed=0).to("cuda")
-gen = earth2.generator(cbottle, start=datetime(2010, 1, 1), chunk_hours=72, levels=earth2.CBOTTLE_LEVELS)
-```
-
-It warns when a source's frames are not related in time, as CBottle3D's are not (one independent sample per
-timestamp).
-
-**The belief's kernel.** `kernel="default"` uses the kernels fitted to ERA5; `kernel="fit"` fits the same
-kernels to the chosen wind (`balloongym.kernels`, the repo's fitting scripts on a `Wind`), so the belief is
-calibrated to that wind. The scripts take `--kernel fit` too.
-
-**Random winds.** `wind="gp"`, `"gp_ble"` or `"simplex"` is a random wind (a mean shear plus one draw of our GP,
-BLE's GP or BLE's simplex noise), the simplest environment: no download, seeded by `wind_seed`.
-`sources.random_generator("simplex")` gives a new one every chunk.
-
-**cBottle (PhysicsNeMo).** Earth2Studio's CBottleVideo, the temporally coherent cBottle sampled with PhysicsNeMo's
-diffusion solvers, is a wind source directly, as is any Earth2Studio prognostic model:
-
-```python
-from earth2studio.models.px import CBottleVideo
-video = CBottleVideo.load_model(CBottleVideo.load_default_package()).to("cuda")
-gen = earth2.prognostic_generator(video, datetime(2010, 7, 1), chunk_hours=168, levels=earth2.CBOTTLE_LEVELS)
-```
-
-Files written by cBottle's own video inference script fly too:
-
-```python
-from balloongym import cbottle
-env = gym.make("BalloonGym/Reach-v0", wind=cbottle.pool("runs/cbottle/*.nc"), wind_every=64)
-```
-
-## Cooperation
-
-A fleet's belief is cooperative by default: every balloon's readings correct every balloon's belief. `sharing="own"`
-gives each balloon its own readings only:
-
-```python
-gym.make("BalloonGym/StationKeepingFleet-v0", sharing="own")
-```
-
-The reference MPC also plans the fleet jointly or each balloon alone (`make_task(..., planning="own")`,
-`evaluate.py --sharing own --planning own`); all four combinations are in the fleet setting.
-
-## Balloon physics
-
-`physics="ble"` replaces the kinematic balloon with BLE's superpressure balloon (`balloongym.physics`): it rises by
-venting air and sinks by pumping air in with a solar-charged compressor, and BLE's safety layers can override it. It
-flies every task and every controller; observations gain battery, superpressure and day or night.
-
-```python
-gym.make("BalloonGym/StationKeeping-v0", wind="test", physics="ble")
-```
+- Tasks `reach`, `max_distance` and `waypoints` (on hold), with their sweep controllers (`coast`, `fixed_plan`,
+  `greedy`, `mpc`, `mpc_blind`, `mpc_truth`, `hindsight`) and `train.train_ppo`. Gymnasium IDs `Reach-v0`,
+  `MaxDistance-v0`, `Waypoints-v0` and a `Fleet-v0` of each.
+- `balloongym.records`: monthly records (`scripts/make_record.py`, July 2021 train, July 2022 "test"). This July
+  split and `scripts/evaluate.py` are the earlier pipeline; **the benchmark's test is `splits.TEST`.**
+- BLE's superpressure balloon (`physics="ble"`), fleets with their own beliefs (`balloongym.cooperation`),
+  Earth2Studio and cBottle wind sources (`balloongym.earth2`, `balloongym.cbottle`), kernels fitted to any wind
+  (`balloongym.kernels`).
 
 ## Layout
 
 ```
 balloongym/
-  sim/          the simulator, copied unchanged from balloon_sim at b50295b (see sim/__init__.py)
-  tasks.py      the four tasks, each a fixed set of the simulator's settings
-  wind.py       records, persistence forecasts, the synthetic field
-  sources.py    where the wind comes from: one wind, a pool of records, a generator
-  earth2.py     an Earth2Studio data source (cBottle, ARCO ERA5, ...) as a generator
-  kernels.py    the belief's kernel fitted to any wind
-  cbottle.py    cBottle-video's NetCDF as wind; healpix.py puts HEALPix on the grid
-  cooperation.py  a fleet with or without the cooperative belief, planned jointly or alone
-  physics.py    BLE's balloon (physics="ble")
-  env.py        FleetEnv and StationEnv: reset and step from the simulator's functions
+  __init__.py   task, evaluate, evaluate_split, summary, the wind functions
+  tasks.py      station keeping (and the on-hold tasks) as the simulator's settings; FORECAST_SIGMA_MS
+  missions.py   area coverage and targeted observation: launches, drift, steer, scores, JAX environment
+  splits.py     the test and validation launches
+  benchmark.py  every controller flown on the same launches and scored
+  train.py      QR-DQN (SETUP_C, train_transfer) and fleet PPO (train_fleet)
+  wind.py       records, from_arrays, save, persistence, the synthetic field
+  env.py        station keeping as pure JAX (StationEnv) and the on-hold tasks (FleetEnv)
   gym_env.py    the Gymnasium wrapper
-  benchmark.py  every controller on the test launches, summaries of the raw value
-  train.py      PPO and QR-DQN
-  render.py     a picture of an episode
-scripts/        evaluate.py, train_ppo.py, train_qrdqn.py
-tests/          balloongym's tests; tests/sim is the simulator's own suite
+  sim/          the simulator, copied unchanged from balloon_sim
+examples/       quickstart, my_wind, my_task
+scripts/        the paper's experiment runners (transfer_*.py)
+tests/          tests/sim is the simulator's own suite; golden.json pins scores the code must keep
 ```
-
-## Status
-
-Version 0.2.
-
-- The simulator, controllers and RL are the project's code.
-- What's left:
-  - The ERA5 records aren't bundled.
-  - There are no baseline results on ERA5 yet.
-  - BLE's balloon physics is an option and is not yet checked side by side against BLE itself.

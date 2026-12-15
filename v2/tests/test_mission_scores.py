@@ -10,6 +10,8 @@ from balloongym import mission_scores as scores
 from balloongym.wind import Wind, synthetic
 from scripts import mission_pilot as pilot
 
+pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
+
 TINY = pilot.PilotConfig(episode_hours=12, step_minutes=15, decide_minutes=60, n_balloons=2, region_radius_km=300, cell_km=50,
                          n_sites=3, period_hours=6, open_hours=3, lookahead_hours=6, plan_step_minutes=60, n_altitudes=3)
 

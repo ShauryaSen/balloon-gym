@@ -8,6 +8,8 @@ import pytest
 
 from scripts import transfer_summary as ts
 
+pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
+
 N = 960
 
 

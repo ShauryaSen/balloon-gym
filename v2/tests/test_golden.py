@@ -11,7 +11,7 @@ from tests import golden
 EXPECTED = json.loads((Path(__file__).parent / "golden.json").read_text())
 
 
-@pytest.mark.parametrize("part", list(golden.PARTS))
+@pytest.mark.parametrize("part", [pytest.param(p, marks=() if p == "training" else pytest.mark.fast) for p in golden.PARTS])
 def test_golden_numbers_unchanged(part):
     got = golden.PARTS[part]()
     assert set(got) == set(EXPECTED[part])

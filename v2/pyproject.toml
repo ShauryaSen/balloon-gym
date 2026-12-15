@@ -29,6 +29,7 @@ packages = ["balloongym"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["fast: the contributors' subset, under a minute (pytest -m fast)"]
 
 [tool.ruff]
 line-length = 140

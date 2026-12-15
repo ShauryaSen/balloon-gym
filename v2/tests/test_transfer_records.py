@@ -11,6 +11,8 @@ from balloongym import records
 from scripts import transfer_records as export
 from scripts.transfer_records_check import metrics
 
+pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
+
 
 @pytest.mark.parametrize(
     ("split", "year", "first", "count"),

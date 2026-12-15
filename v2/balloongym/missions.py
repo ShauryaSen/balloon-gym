@@ -586,6 +586,26 @@ def make_evaluate(mission: Mission, act=ppo_rates):
     return jax.jit(jax.vmap(one, in_axes=(None, None, None, 0)))
 
 
+@functools.cache
+def policy_rates(policy):
+    """make_evaluate's `act` for policy(obs (balloons, features)) -> a climb per balloon in [-1, 1] of the rate cap"""
+    return lambda mission, params, obs, altitude_km, levels: mission.rate_cap * jnp.clip(jnp.broadcast_to(policy(obs), obs.shape[:1]), -1.0, 1.0)
+
+
+def flights(mission: Mission, wind: Wind, controller, seeds, params=None) -> tuple[list[Launch], list[dict]]:
+    """(each seed's Launch, its flight {lat, lon (samples, balloons), hours after launch}) flown in the true wind by
+    "drift", "steer", "ppo" (a fleet PPO policy, params=) or a policy function (policy_rates)"""
+    launches, drawn = draw_launches(mission, wind, seeds)
+    if controller in CONTROLLERS:
+        return drawn, [fly(mission.task, controller, mission.cfg, wind, d) for d in drawn]
+    if controller != "ppo" and not callable(controller):
+        raise ValueError(f"no controller {controller!r} on {mission.task}: one of {(*CONTROLLERS, 'ppo')} or a policy function")
+    flight = make_evaluate(mission) if controller == "ppo" else make_evaluate(mission, policy_rates(controller))
+    _, lat, lon = flight(params, wind.truth, wind.earlier, launches)
+    hours = mission.step_hours * np.arange(1, mission.samples + 1)
+    return drawn, [{"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours} for i in range(len(drawn))]
+
+
 def save_params(path: Path, params: dict) -> None:
     flat = {"log_std": np.asarray(params["log_std"])}
     for net in ("pi", "v"):

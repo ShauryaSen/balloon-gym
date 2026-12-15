@@ -11,12 +11,12 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from balloongym import benchmark, make_task  # noqa: E402
-from balloongym import wind as winds  # noqa: E402
-from balloongym.env import StationEnv, missions_for  # noqa: E402
-from balloongym.sim import qrdqn, rl, station_env  # noqa: E402
-from balloongym.sim.config import RLConfig  # noqa: E402
-from balloongym.train import train_qrdqn, train_transfer  # noqa: E402
+from balloongym import benchmark, make_task
+from balloongym import wind as winds
+from balloongym.env import StationEnv, missions_for
+from balloongym.sim import qrdqn, rl, station_env
+from balloongym.sim.config import RLConfig
+from balloongym.train import train_qrdqn, train_transfer
 
 SETUP_C = qrdqn.QRConfig(layers=3, hidden=256, learning_rate=5e-5)
 

@@ -51,7 +51,6 @@ within 50 km (TWR50), and travel tasks use minus the summed cost (km).
 from __future__ import annotations
 
 import dataclasses
-import functools
 import time
 
 import jax
@@ -189,30 +188,14 @@ def _evaluate_qrdqn(task: Task, wind: Wind, params, seeds, c: qrdqn.QRConfig) ->
     return _evaluate_policy(task, wind, lambda obs: qrdqn.act(params, obs, c), seeds)
 
 
-@functools.cache
-def _climbs(policy):
-    """missions.make_evaluate's `act` for a policy giving each balloon a climb in [-1, 1] of the rate cap"""
-    return lambda mission, params, obs, altitude_km, levels: mission.rate_cap * jnp.clip(jnp.broadcast_to(policy(obs), obs.shape[:1]), -1.0, 1.0)
-
-
 def _evaluate_mission(m: missions.Mission, wind: Wind, controller, seeds, params=None) -> dict[str, np.ndarray]:
-    launches, drawn = missions.draw_launches(m, wind, seeds)
     began = time.perf_counter()
-    if controller in missions.CONTROLLERS:
-        rows = [missions.score(m.task, m.cfg, d, missions.fly(m.task, controller, m.cfg, wind, d)) for d in drawn]
-    elif callable(controller) or controller == "ppo":
-        fly = missions.make_evaluate(m) if controller == "ppo" else missions.make_evaluate(m, _climbs(controller))
-        _, lat, lon = fly(params, wind.truth, wind.earlier, launches)
-        hours = m.step_hours * np.arange(1, m.samples + 1)
-        rows = [missions.score(m.task, m.cfg, d, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
-                for i, d in enumerate(drawn)]
-    else:
-        raise ValueError(f"no controller {controller!r} on {m.task}: one of {(*missions.CONTROLLERS, 'ppo')} or a policy function")
-    seconds = (time.perf_counter() - began) / len(drawn)
+    drawn, flown = missions.flights(m, wind, controller, seeds, params)
+    rows = [missions.score(m.task, m.cfg, d, f) for d, f in zip(drawn, flown)]
     out = {k: np.array([r[k] for r in rows], float) for k in missions.METRICS[m.task]}
     out["score"] = out["value"] = out[missions.HEADLINE[m.task]]
     out["start_hours"] = np.array([float(d.start.hours[0]) for d in drawn])
-    out["seconds"] = np.full(len(drawn), seconds)
+    out["seconds"] = np.full(len(drawn), (time.perf_counter() - began) / len(drawn))
     return out
 
 

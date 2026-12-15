@@ -17,6 +17,8 @@ from balloongym.train import FLEET_RL, SETUP_C
 from scripts import transfer_eval as te
 from scripts import transfer_records as tr
 
+pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
+
 TINY = splits.Split("tiny", splits.TEST.windows[:2])  # January and February 2022, 64 launches
 
 
