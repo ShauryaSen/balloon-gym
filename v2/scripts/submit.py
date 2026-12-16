@@ -40,6 +40,7 @@ SCRIPT = """#!/bin/bash
 #SBATCH --mem={mem_gb}G
 #SBATCH --time={minutes}
 #SBATCH --array=0-{last}%{at_once}
+#SBATCH --requeue
 #SBATCH --output={logs}/{group}-{offset}-%a.out
 {extra}
 set -euo pipefail
@@ -154,7 +155,7 @@ def main() -> None:
     if a.add_to:  # the run's own listings are read by its arrays as they go: leave them be, and skip what they hold
         listed = {line.strip().split(" ", 1)[1] for f in (run_dir / "jobs").glob("*.txt") if f.name != "settings.txt"
                   for line in f.read_text().splitlines() if line.strip()}
-        jobs = [j for j in jobs if " ".join(j.args) not in listed]
+        jobs = [j for j in jobs if " ".join(j.args) not in listed and not output(j).exists()]  # a --resubmit rewrites listings
         prefix = "add-"
         while any((run_dir / "jobs").glob(f"{prefix}*.txt")):
             prefix = "add-" + prefix
@@ -211,8 +212,10 @@ def main() -> None:
                 extra.append(f"#SBATCH --nice={a.nice}")
             if a.after and name != prefix + "learned":
                 extra.append(f"#SBATCH --dependency=afterok:{a.after.replace(',', ':')}")
-            if name == prefix + "learned-ready" and a.ready_after:
-                extra.append(f"#SBATCH --dependency=afterany:{a.ready_after}")
+            if name == prefix + "learned-ready" and (a.ready_after or ids.get(prefix + "train")):
+                # policies trained elsewhere (--ready-after), or by this submission's own training array
+                after = ":".join(x for x in [a.ready_after, *ids.get(prefix + "train", [])] if x)
+                extra.append(f"#SBATCH --dependency=afterany:{after}")
             if name == prefix + "learned":  # task i waits for training task i (same chunking, so the offsets match)
                 extra.append(f"#SBATCH --dependency=aftercorr:{ids[prefix + 'train'][offset // ARRAY_LIMIT]}")
             script = base / "jobs" / f"{name}-{offset}.sh"

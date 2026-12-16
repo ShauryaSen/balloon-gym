@@ -47,6 +47,7 @@ ARRAY = """#!/bin/bash
 #SBATCH --mem={mem}G
 #SBATCH --time={minutes}
 #SBATCH --array=0-{last}%{at_once}
+#SBATCH --requeue
 #SBATCH --output={logs}/{group}-%a.out
 {extra}
 set -euo pipefail

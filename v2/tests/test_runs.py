@@ -108,9 +108,11 @@ def test_the_plan_pairs_training_with_evaluation_and_writes_nothing_twice():
     assert len(outs) == len(set(outs))
     train = [j.name for j in jobs if j.phase == "train"]
     assert train == [j.name for j in jobs if j.phase == "learned" and j.name in set(train)]
-    assert len(train) == (4 + 3 + 3 + 3 * len(protocol.ABLATIONS)) * len(protocol.LEARNING_SEEDS)
+    tuned = 3 * len(protocol.tuned())  # each tuned task's one-balloon, forecast-shift and fleet PPO, again
+    assert len(train) == (4 + 3 + 3 + 3 * len(protocol.ABLATIONS) + tuned) * len(protocol.LEARNING_SEEDS)
     more = [j for j in jobs if j.phase == "learned" and j.name not in set(train)]  # learned_more: no training of their own
-    assert len(more) == (1 + 3 * 3 + 3 * 1 + 3 * 2) * len(protocol.LEARNING_SEEDS)  # QR-DQN; one-balloon PPO; shift; fleet
+    ppo_more = 3 * 3 + 3 * 1 + 3 * 2  # one-balloon PPO; shift; fleet
+    assert len(more) == (1 + ppo_more + (ppo_more if protocol.tuned() else 0)) * len(protocol.LEARNING_SEEDS)
     assert all(any(f"/{t}" in j.args[j.args.index("--params") + 1] for t in train) for j in more)  # policies the run trains
     refs = [j for j in jobs if j.phase == "reference"]
     every = 5 + 3 * 7  # every reference controller on every task: station keeping has 5, the fleet tasks 7
