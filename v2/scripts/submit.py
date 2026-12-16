@@ -110,6 +110,11 @@ def main() -> None:
     ask.add_argument("--local", action="store_true", help="run every job here, one after another, instead of submitting")
     ask.add_argument("--add-to", metavar="RUN", help="a submitted run: add the jobs of --settings it does not list yet, as "
                      "arrays of their own (add-<group>), writing into its rows/ and policies/")
+    ask.add_argument("--ready-after", metavar="JOBID", help="evaluations of policies trained elsewhere (learned-ready) wait for this "
+                     "job (afterany): the run's training array, when --add-to scores policies it is still training")
+    ask.add_argument("--after", metavar="JOBIDS", help="every array of this submission waits for these jobs (afterok, comma "
+                     "separated): records still being built")
+    ask.add_argument("--nice", type=int, default=0, help="lower this submission's priority below the run's own jobs")
     ask.add_argument("--dry-run", action="store_true")
     ask.add_argument("--python", default=str(ROOT / ".venv" / "bin" / "python"))
     ask.add_argument("--partition", default=os.environ.get("PARTITION", "dean"))
@@ -202,6 +207,12 @@ def main() -> None:
             extra = []
             if r.gpu and a.gres:
                 extra.append(f"#SBATCH --gres={a.gres}")
+            if a.nice:
+                extra.append(f"#SBATCH --nice={a.nice}")
+            if a.after and name != prefix + "learned":
+                extra.append(f"#SBATCH --dependency=afterok:{a.after.replace(',', ':')}")
+            if name == prefix + "learned-ready" and a.ready_after:
+                extra.append(f"#SBATCH --dependency=afterany:{a.ready_after}")
             if name == prefix + "learned":  # task i waits for training task i (same chunking, so the offsets match)
                 extra.append(f"#SBATCH --dependency=aftercorr:{ids[prefix + 'train'][offset // ARRAY_LIMIT]}")
             script = base / "jobs" / f"{name}-{offset}.sh"

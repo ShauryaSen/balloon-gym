@@ -107,12 +107,17 @@ def test_the_plan_pairs_training_with_evaluation_and_writes_nothing_twice():
     outs = [j.args[j.args.index("--out") + 1] for j in jobs]
     assert len(outs) == len(set(outs))
     train = [j.name for j in jobs if j.phase == "train"]
-    assert train == [j.name for j in jobs if j.phase == "learned"]
-    assert len(train) == (4 + 3 + 3) * len(protocol.LEARNING_SEEDS)
+    assert train == [j.name for j in jobs if j.phase == "learned" and j.name in set(train)]
+    assert len(train) == (4 + 3 + 3 + 3 * len(protocol.ABLATIONS)) * len(protocol.LEARNING_SEEDS)
+    more = [j for j in jobs if j.phase == "learned" and j.name not in set(train)]  # learned_more: no training of their own
+    assert len(more) == (1 + 3 * 3 + 3 * 1 + 3 * 2) * len(protocol.LEARNING_SEEDS)  # QR-DQN; one-balloon PPO; shift; fleet
+    assert all(any(f"/{t}" in j.args[j.args.index("--params") + 1] for t in train) for j in more)  # policies the run trains
     refs = [j for j in jobs if j.phase == "reference"]
     every = 5 + 3 * 7  # every reference controller on every task: station keeping has 5, the fleet tasks 7
     fleets = 3 * (every + 4 * 3)  # the fleet in each month, with MPC in 3 more modes
-    per_launch = 3 * every + fleets + 3 * every + 3 * every + 3 * 7 + 2 * every  # one balloon, fleet, BLE, fleet+BLE, small error, steps
+    sizes = 2 * (every + 4 * 3)  # fleets of 2 and 8, with the cooperation modes
+    months = len(protocol.YEAR_MONTHS) * every  # the rest of 2022
+    per_launch = 3 * every + fleets + 3 * every + 3 * every + 3 * 7 + 2 * every + sizes + months  # + BLE, fleet+BLE, small error, steps
     assert len(refs) == per_launch * protocol.TEST_SEEDS
     assert all(j.resources.gpu for j in jobs if j.phase == "train")
 

@@ -11,7 +11,9 @@ and prints table.md.
 
 value: time within 50 km (TWR50) for station keeping, minus the summed cost (km) for the fleet tasks; higher is
 better. A learned controller's row pools its policy seeds; the per-seed means are listed beside it. The
-forecast-shift setting is scored against the control setting's coast and MPC (the same test launches).
+forecast-shift setting and the ablations are scored against the control setting's coast and MPC (the same test
+launches), the forecast-shift policies at their own forecast error against small_error's, and the 60 min step
+ablation against step60's (BASE).
 """
 
 import json
@@ -26,7 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from balloongym.benchmark import summary  # noqa: E402
 
-ORDER = ("coast", "greedy", "fixed_plan", "mpc_blind", "mpc", "mpc_truth", "hindsight", "ppo", "qrdqn")
+BASE = {"forecast_shift": "control", "small_error_shift": "small_error", "ablation_step60": "step60"}
+"""Settings of learned rows only, scored against another setting's coast and MPC (the same launches); any other
+setting without references of its own falls back to the control setting's"""
+ORDER = ("coast", "greedy", "fixed_plan", "mpc_blind", "mpc", "mpc_truth", "hindsight", "ppo", "ppo_tuned", "qrdqn")
 
 
 def read(run: Path) -> list[dict]:
@@ -56,7 +61,9 @@ def table(rows: list[dict]) -> str:
     reference = {k: v for k, v in by.items()}
     lines = []
     for (setting, task, n), members in sorted(by.items()):
-        refs = reference.get(("control" if setting == "forecast_shift" else setting, task, n), [])
+        refs = reference.get((BASE.get(setting, setting), task, n), [])
+        if not any(label(r) == "coast" for r in refs):  # a setting of learned rows only: the control setting's references
+            refs = reference.get(("control", task, n), [])
         floor = {r["seed"]: r["value"] for r in refs if label(r) == "coast"}
         mpc = {r["seed"]: r["value"] for r in refs if label(r) == "mpc"}
         station = task == "station_keeping"

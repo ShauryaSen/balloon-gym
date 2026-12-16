@@ -31,7 +31,9 @@ failure costs one row. A learned policy's evaluation is one job per policy, all 
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 TEST_SEEDS = 32  # launches 0 .. 31 (balloongym.env.TEST_SEEDS)
 LEARNING_SEEDS = (0, 1, 2, 3, 4)
@@ -39,6 +41,7 @@ FLEET_TASKS = ("reach", "max_distance", "waypoints")
 FLEET_SIZE = 4
 DAY_OLD_SIGMA_MS = 3.2
 SHIFT_SIGMA_MS = 0.64  # about BLE's noise at BLE's size: a fifth of a day-old forecast's error (fidelity results 2026-11-18)
+YEAR_MONTHS = tuple(f"2022-{m:02d}" for m in range(1, 13) if m not in (1, 7))  # with test (07) and season (01): all of 2022
 REFERENCE_SETTINGS = {
     # setting: (split, balloons, BLE's balloon, more evaluate.py arguments, MPC in the other cooperation modes)
     "control": ("test", 1, False, {}, False),
@@ -56,10 +59,32 @@ REFERENCE_SETTINGS = {
     "small_error": ("test", 1, False, {"--sigma": f"{SHIFT_SIGMA_MS:g}"}, False),
     "step30": ("test", 1, False, {"--step-minutes": "30"}, False),
     "step60": ("test", 1, False, {"--step-minutes": "60"}, False),
+    "fleet2": ("test", 2, False, {}, True),
+    "fleet8": ("test", 8, False, {}, True),
+    **{f"month_{m}": (m, 1, False, {}, False) for m in YEAR_MONTHS},
 }
 """Where the reference controllers fly: every reference controller on every task, in each of these. small_error is
-the forecast-shift setting's training forecast (fleet tasks only); step30 and step60 a coarser action step"""
-SETTINGS = ("control", "season", "forecast_shift", *(s for s in REFERENCE_SETTINGS if s not in ("control", "season")))
+the forecast-shift setting's training forecast (fleet tasks only); step30 and step60 a coarser action step; fleet2
+and fleet8 other fleet sizes; month_<YYYY-MM> the rest of 2022, one balloon, for a curve over the year"""
+ABLATIONS = {
+    # tag: (train_ppo.py arguments, evaluate.py arguments, the setting its rows go in): PPO on the fleet tasks, one
+    # balloon, trained on the train month and scored on the test month, one thing changed from the control policy
+    "view-patch": (("--view", "patch"), (), "ablation_view_patch"),
+    "view-ahead": (("--view", "ahead"), (), "ablation_view_ahead"),
+    "blind": (("--blind",), (), "ablation_blind"),
+    "step60": (("--step-minutes", "60"), ("--step-minutes", "60"), "ablation_step60"),
+}
+"""The ablations setting: what the observation's view, the belief's readings and the action step are worth to PPO"""
+PPO_TUNED = Path(__file__).resolve().parents[1] / "ppo_tuned.json"
+"""scripts/tune_ppo.py's pick, per task: the RLConfig fields the tuned setting trains PPO with (validated on a month
+neither the test nor the season split uses). The tuned setting retrains every PPO policy of the run with them and
+scores it in the same settings, as ppo_tuned rows beside ppo"""
+
+
+def tuned() -> dict[str, dict]:
+    return json.loads(PPO_TUNED.read_text()) if PPO_TUNED.exists() else {}
+SETTINGS = ("control", "season", "forecast_shift", *(s for s in REFERENCE_SETTINGS if s not in ("control", "season")),
+            "learned_more", "ablations", "tuned")
 
 REFERENCES = {
     "fleet": ("coast", "greedy", "fixed_plan", "mpc", "mpc_blind", "mpc_truth", "hindsight"),
@@ -107,22 +132,46 @@ def _seeds(run: Run) -> range:
     return range(2) if run.small else range(TEST_SEEDS)
 
 
-def policy_name(task: str, n: int, sigma: float | None, seed: int) -> str:
-    tag = f"{task}" + (f"-n{n}" if n > 1 else "") + (f"-sigma{sigma:g}" if sigma is not None else "")
+def policy_name(task: str, n: int, sigma: float | None, seed: int, variant: str = "") -> str:
+    tag = f"{task}" + (f"-n{n}" if n > 1 else "") + (f"-sigma{sigma:g}" if sigma is not None else "") + (f"-{variant}" if variant else "")
     return f"{'qrdqn' if task == 'station_keeping' else 'ppo'}-{tag}-seed{seed}"
 
 
-def _policies(settings: tuple[str, ...]) -> list[tuple[str, int, float | None, tuple[tuple[str, str], ...]]]:
-    """(task, balloons, training sigma, the (setting, split) evaluations) of every policy trained"""
+def _policies(settings: tuple[str, ...]) -> list[tuple[str, int, float | None, tuple[tuple[str, str], ...], str]]:
+    """(task, balloons, training sigma, the (setting, split) evaluations, ablation tag) of every policy trained"""
     out = []
     splits = tuple((s, s if s != "control" else "test") for s in ("control", "season") if s in settings)
     if splits:
-        out += [(task, 1, None, splits) for task in ("station_keeping", *FLEET_TASKS)]
+        out += [(task, 1, None, splits, "") for task in ("station_keeping", *FLEET_TASKS)]
     if "forecast_shift" in settings:
-        out += [(task, 1, SHIFT_SIGMA_MS, (("forecast_shift", "test"),)) for task in FLEET_TASKS]
+        out += [(task, 1, SHIFT_SIGMA_MS, (("forecast_shift", "test"),), "") for task in FLEET_TASKS]
     if "fleet" in settings:
-        out += [(task, FLEET_SIZE, None, (("fleet", "test"),)) for task in FLEET_TASKS]
+        out += [(task, FLEET_SIZE, None, (("fleet", "test"),), "") for task in FLEET_TASKS]
+    if "ablations" in settings:
+        out += [(task, 1, None, ((setting, "test"),), tag) for tag, (_, _, setting) in ABLATIONS.items() for task in FLEET_TASKS]
+    if "tuned" in settings:  # every PPO policy above, again with the tuned settings
+        best = tuned()
+        out += [(task, n, sigma, evaluations, "tuned") for task, n, sigma, evaluations, variant in list(out)
+                if not variant and task in best]
     return out
+
+
+def _more_evaluations(task: str, n: int, sigma: float | None, variant: str) -> list[tuple[str, tuple[str, ...], tuple[tuple[str, str], ...]]]:
+    """learned_more: (row-name suffix, evaluate.py arguments, (setting, split) runs) that score a trained policy
+    beyond its own setting: in the other months, under BLE's balloon (PPO; QR-DQN flies only the simulator's
+    kinematic station_env) and with the smaller forecast error"""
+    if variant and variant != "tuned":
+        return []
+    small = ("--sigma", f"{SHIFT_SIGMA_MS:g}")
+    if task == "station_keeping":
+        return [("more", (), (("train", "train"),))]
+    if n > 1:
+        return [("more", (), (("fleet_season", "season"), ("fleet_train", "train"))),
+                ("ble", ("--physics", "ble"), (("fleet_physics", "test"), ("fleet_physics_season", "season"), ("fleet_physics_train", "train")))]
+    if sigma is not None:  # the forecast-shift policies, at the forecast error they trained on
+        return [("small", small, (("small_error_shift", "test"),))]
+    return [("more", (), (("train", "train"),)), ("small", small, (("small_error", "test"),)),
+            ("ble", ("--physics", "ble"), (("physics", "test"), ("physics_season", "season"), ("physics_train", "train")))]
 
 
 def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
@@ -137,7 +186,7 @@ def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
     for setting in settings:
         if setting not in REFERENCE_SETTINGS:
             continue
-        split, n, physics, extra, cooperation = REFERENCE_SETTINGS[setting]
+        split, n, _, extra, cooperation = REFERENCE_SETTINGS[setting]
         for task in ("station_keeping", *FLEET_TASKS):
             if extra.get("--sigma") and task == "station_keeping":
                 continue  # station keeping's forecast error is the record's own, not a setting
@@ -146,7 +195,7 @@ def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
                 flights += [(setting, split, task, n, c, mode) for c in COOPERATION_REFERENCES for mode in COOPERATION_MODES]
     for setting, split, task, n, controller, (sharing, planning) in flights:
         default = (sharing, planning) == ("shared", "joint")
-        minutes = MINUTES[controller] * (2 if n > 1 else 1) * (1 if default else n)  # a mode off the default plans once per balloon
+        minutes = MINUTES[controller] * (max(2, n // 2) if n > 1 else 1) * (1 if default else n)  # a mode off the default plans once per balloon
         step = float(REFERENCE_SETTINGS[setting][3].get("--step-minutes", 0))
         if step and task != "station_keeping":  # more moves than the fleet tasks' 3 h ones
             minutes *= max(1, round(180.0 / step))
@@ -161,9 +210,14 @@ def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
             out.append(Job("reference", name, args, Resources(minutes=minutes)))
 
     # the learned policies: train[i] and learned[i] are the same policy, so evaluation i waits on training i
-    for task, n, sigma, evaluations in _policies(settings):
+    for task, n, sigma, evaluations, variant in _policies(settings):
+        if variant == "tuned":
+            train_more = tuple(a for k, v in tuned()[task].items() for a in ("--set", f"{k}={v}"))
+            evaluate_more = ("--label", "ppo_tuned")
+        else:
+            train_more, evaluate_more = (ABLATIONS[variant][0], ABLATIONS[variant][1]) if variant else ((), ())
         for seed in LEARNING_SEEDS[: 2 if run.small else None]:
-            name = policy_name(task, n, sigma, seed)
+            name = policy_name(task, n, sigma, seed, variant)
             if task == "station_keeping":
                 steps = ("--steps", "1000", "--eval-every", "500") if run.small else ()
                 train = ("scripts/train_qrdqn.py", *run.where("train"), "--seed", str(seed), *steps, "--out", f"{policies}/{name}")
@@ -172,14 +226,21 @@ def jobs(run: Run, settings: tuple[str, ...] = SETTINGS) -> list[Job]:
             else:
                 steps = ("--set", "iterations=2", "--set", "envs=4") if run.small else ()
                 shift = ("--sigma", f"{sigma:g}") if sigma is not None else ()
-                train = ("scripts/train_ppo.py", "--task", task, "--n-balloons", str(n), *shift, *run.where("train"),
+                train = ("scripts/train_ppo.py", "--task", task, "--n-balloons", str(n), *shift, *train_more, *run.where("train"),
                          "--seed", str(seed), *steps, "--out", f"{policies}/{name}.pkl")
                 params, controller = f"{policies}/{name}.pkl", "ppo"
                 use = Resources(cpus=4, mem_gb=32, minutes=1440, gpu=True)
             out.append(Job("train", name, train, use))
+            launches = ("--seeds", f"0-{len(_seeds(run)) - 1}")
             evaluate = ["scripts/evaluate.py", "--task", task, "--controller", controller, "--n-balloons", str(n),
-                        "--params", params, "--seeds", f"0-{len(_seeds(run)) - 1}", "--out", f"{rows}/{name}.jsonl"]
+                        "--params", params, *evaluate_more, *launches, "--out", f"{rows}/{name}.jsonl"]
             for setting, split in evaluations:
                 evaluate += ["--run", f"{setting}:{run.wind[1] if run.wind else split}"]
             out.append(Job("learned", name, tuple(evaluate), Resources(cpus=2, mem_gb=16, minutes=240)))
+            if "learned_more" in settings:  # the same policy scored in more settings: evaluations, no training
+                for suffix, more, runs in _more_evaluations(task, n, sigma, variant):
+                    again = ["scripts/evaluate.py", "--task", task, "--controller", controller, "--n-balloons", str(n),
+                             "--params", params, *more, *evaluate_more, *launches, "--out", f"{rows}/{name}-{suffix}.jsonl"]
+                    again += [a for setting, split in runs for a in ("--run", f"{setting}:{run.wind[1] if run.wind else split}")]
+                    out.append(Job("learned", f"{name}-{suffix}", tuple(again), Resources(cpus=2, mem_gb=16, minutes=240 * len(runs))))
     return out
