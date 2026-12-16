@@ -319,3 +319,20 @@ Adds the non-learned reference row to [v2_test](sources/v2_test.md). Each contro
 - **Gate (measured): passed.** ref2's 2022 coast equals v2's drift on all 384 launches (same ticks, same start hours): 2.716 h both, 2.72 in the table.
 - **Result (measured, hours within 50 km of 48, mean over launches [95 % bootstrap interval over launches]).** 2022 (384): planner on forecast + readings 11.08 [10.04, 12.24]; planner on the true wind 18.93 [17.44, 20.53]. 2021 validation (128): 12.47 [10.59, 14.41] and 20.59 [18.03, 23.18]; coast on 2021 3.49 (not added to the table). Learned arm (mean of 5 seeds per launch) minus planner, 2022, paired by launch: every ERA5 arm ahead, +1.05 (limited) to +1.41 (6 y), all intervals above 0; GP fitted 24 +0.22 and 312 +0.13, calibrated cBottle +0.56, tuned -0.59, intervals spanning 0; calibrated 24 windows +0.68 [0.07, 1.30]; original -3.63 [-4.52, -2.78]. Rows, months and pairing in [v2_test](sources/v2_test.md) (`v2_test_reference.json` sha256 `7b0cc1a8…`, extracted by `v2_test.py reference`), lines in `v2_test.png`.
 - **Caveats (defaults, not changed).** The MPC's belief conditions on every thinned reading of the flight, the policies' observation on the latest 48 (14.4 h). `KernelBelief.frame_hours` defaults to 1 h while these records are 6-hourly, so its correction window spans 15 frames (84 h) instead of 14 h; the Matérn time kernel (10.8 h) makes the extra frames' correction small (assumed, not measured). The 2021 learned headline is a training-curve last-quarter mean, the planner's 2021 value a single score on the same 128 launches.
+- **Build (measured, smoke job 90846).** `scripts/matched2.py` (new; `transfer_matched.py`, `transfer_local.py` and the
+  trainer byte-identical to matched1, SHA256SUMS hash `c70c89c3…`). Its cut reproduces `era5_patches` bit-for-bit on
+  ERA5; error, BLE and ERA5 arrays are bit-identical to matched1's `matched.npz`. Data `matched2/records`
+  (sha256 `679da3ef…`), all five sources' truths in one file.
+- **Jobs.** Training array 90990 (tasks 1–15 = arm (t−1) mod 3, seed ⌈t/3⌉), RTX 6000 Ada on `gpu`/`default_partition`.
+  All 15 completed at 40M transitions; 7 preemptions (mostly dean-compute-02), each restarted afresh (runs `-r1`/`-r2`;
+  earlier folders have no trained.json). Scoring 103426 (CPU, 3.9 min, 6,144 rows, `scores/matched2.jsonl`
+  sha256 `29c77ccf…`); drift rows equal to matched1's. **GPU-hours (sacct, all attempts): 16.5 of 22** (completed
+  15.6, preempted 0.9). Log names used a literal `%r`, so a requeue overwrote its earlier attempt's log.
+- **Result (measured, hours within 50 km of 48, mean ± SD over 5 seeds; 2021 best checkpoint / 2022 test).** BLE
+  13.99 ± 0.15 / 11.46 ± 0.28; cBottle calibrated 13.66 ± 0.44 / 10.96 ± 0.17; cBottle original 9.04 ± 0.28 /
+  7.43 ± 0.36; fitted random wind 13.58 ± 0.28 / 11.19 ± 0.20; ERA5 14.18 ± 0.26 / 11.29 ± 0.39; drift 2.72.
+- **Reading, per the rule above.** BLE beats calibrated cBottle on 2022 (+0.51 h against a threshold of 0.28). BLE and
+  calibrated cBottle are each comparable to ERA5. Calibrated cBottle is also below fitted random wind (−0.23, threshold
+  0.20). Not wind realism alone: training box exits per episode end differ (BLE 0.17, random wind 0.26, ERA5 0.34,
+  calibrated 0.48, original 0.62). Per seed and build checks: [matched](sources/matched.md), `matched.png`, built by
+  `sources/matched.py` from `sources/matched.json`. Nothing retrained or rescored.
