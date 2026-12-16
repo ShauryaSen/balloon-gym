@@ -27,6 +27,7 @@ ARMS = [
     ("original", "cBottle original", "3 windows"),
     ("tuned", "cBottle tuned", "3 windows, pre-calibration"),
     ("cbottle_calibrated", "cBottle calibrated", "3 windows, calibrated level noise (fast-loop round 2 cal)"),
+    ("cbottle_calibrated_24", "cBottle calibrated, 24 windows", "24 windows on era5_1y's 2019 dates, calibrated level noise"),
 ]
 
 
@@ -100,7 +101,7 @@ def report(v2_file, pilot_file):
             ax.hlines(stats(nv)[0], i + 0.0, i + 0.24, color="#1f6feb", lw=2)
         if ov:
             ax.hlines(stats(ov)[0], i - 0.24, i - 0.0, color="#8c8c8c", lw=2)
-    ax.set_xticks(range(len(arms)), [f"{label.replace(' ', chr(10), 1)}\n({(by_arm(v2, a) or by_arm(pilot, a) or [{'windows': '?'}])[0]['windows']})"
+    ax.set_xticks(range(len(arms)), [f"{label.replace(' ', chr(10), 1).replace(', ', chr(10))}\n({(by_arm(v2, a) or by_arm(pilot, a) or [{'windows': '?'}])[0]['windows']})"
                                      for a, label, _ in arms], fontsize=8)
     ax.set_ylabel("2021 validation hours within 50 km\n(of 48, last quarter of training)")
     ax.axvline(4.5, color="#d0d0d0", lw=0.8)

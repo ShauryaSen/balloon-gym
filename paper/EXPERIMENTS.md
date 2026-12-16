@@ -147,14 +147,17 @@ The paper's baseline table for the two fleet tasks. It replaces the 50-run weath
   - Table, figures and per-seed values: [fleet_baselines](missions/fleet_baselines.md). Snapshot SHA256SUMS hash at the end: `322f26bb…` (adds `fleet3_valid.sh` and `fleet3_collect.py`; training code unchanged from fleet2).
 - **Incidents.** dean-compute-02, which holds the archive pool on local scratch, stayed reserved for another job for hours. A copy of the pool into home hit the home quota after 404 MB. The partial copy was deleted at once and home was writable again. Training then used the shared `/share/.../v2/era5_pool` after a SHA-256 check (above).
 
-## cbottle_calibrated_24 · cost check (Dec 15, stopped before any GPU spend; train and 2021 validation only, no 2022)
+## cbottle_calibrated_24 · Dec 15 (train and 2021 validation only, no 2022)
 
-Goal: calibrated cBottle on era5_1y's 24 start dates (2019-MM-first and last ten-day segment: 01-08/28, 02-07/27, 03-09/29, 04-08/28, 05-08/28, 06-07/27, 07-07/27, 08-06/26, 09-05/25, 10-05/25, 11-04/24, 12-04/14; from `v2/sets/era5_1y.txt`).
+Calibrated cBottle on era5_1y's 24 start dates (first and last ten-day segment per month of 2019: 01-08/28, 02-07/27, 03-09/29, 04-08/28, 05-08/28, 06-07/27, 07-07/27, 08-06/26, 09-05/25, 10-05/25, 11-04/24, 12-04/14, from `v2/sets/era5_1y.txt`). Details, table and figure: stratodiff `calibrated-noise/README.md`, `out/windows24_table.md`, `windows24_opposing.png`.
 
-- **None of the 24 dates has an existing calibrated window.** The three existing files start on the 16th (01-16, 04-16, 07-16), and no era5_1y window does. All 24 must be generated. The Jan/Apr/Jul matrices are reused unchanged.
-- **Cost (measured from today's identical jobs, RTX 6000 Ada, same code and weights; not re-timed).** Matrix fit = one block-0 round: 1098–1112 GPU-s (997253, 997254, 999647), 0.31 GPU-h. Full 240-h window: 4038 GPU-s (999648), 1.12 GPU-h. Training: 0.92–1.09 GPU-h per seed (13394, cbottle_calibrated), 4.9 GPU-h for 5 seeds.
-- **Full job: 9 matrices 2.8 + 24 windows 26.9 + training 4.9 = 34.6 GPU-h, about 37.5 with v2's 9% preemption loss (assumed). Over the 30 GPU-h cap, so nothing was submitted on GPU.** Window generation dominates. Dropping the nine fits (shifted matrix R_m,1 with no block-0 round) still gives 31.8.
-- Done at no GPU cost: CPU job 22023 (dean-compute-02, 2 min 19 s, completed; local 2007–2019 pool, 474 windows, no 2020–2022 files present) computed the ERA5 2007–2019 targets for months 2, 3, 5, 6, 8–12 into `cbottle/calibrated/targets/`. `era5_months.py` gained an optional month list; with it the all-month matrix is not rewritten. Pool check: CPU job 21973.
+- **Result (measured, 2021 validation, hours within 50 km of 48, last quarter, 5 seeds): 13.50 ± 0.28 (13.74, 13.63, 13.64, 13.46, 13.03).** For comparison: era5_1y on the same dates 14.40 ± 0.08, gp_fitted_24 12.96 ± 0.25, cbottle_calibrated (3 windows) 13.30 ± 0.29. [v2_validation](sources/v2_validation.md) regenerated, its 50 earlier rows unchanged.
+- **No existing window was reusable.** The three earlier files start on the 16th, and no era5_1y date does. All 24 were generated. Jan/Apr/Jul reuse their matrices unchanged (`level_corr_m0{1,4,7}`: f4f2099a, 16f2afb2, 8aea874c).
+- **Nine new month matrices, same method as Jan/Apr.** R_m,1 = nearest PD(R3 + C_m − C_Jul), one block-0 round on 2019-MM-16, then R_m,2 = nearest PD(R_m,1 + C_m − C_out). The code reproduces the saved Jan/Apr matrices to 2e-15. Targets are ERA5 2007–2019 only (CPU job 22023, dean-compute-02 local pool, 474 windows, no 2020–2022 files present). sha256 prefixes: 02 40d6349e, 03 e50420c7, 05 83458ca9, 06 492722f5, 08 b7394ecf, 09 c2aaee8e, 10 6692dd99, 11 e74e3e37, 12 5013dbe3.
+- **Gate (CPU job 29880; rule fixed before reading any window: finite, |wind| ≤ 150 m/s, 24-h change 0.5–2× ERA5 2021): 24 of 24 pass, none regenerated.** Measured means over the 24 windows, first → last third, against ERA5 2021 of the same months: opposing share 61% → 44% (71%/74%), u lag 5 0.47 → 0.67 (0.38/0.35), v lag 5 −0.01/0.04 (0.01/0.00), 24-h change 6.64 → 5.88 m/s (7.45/7.48). Every window shows the known late-window fade. Nothing was tuned on these numbers.
+- **Files.** `/share/dean/sps252/balloongym-transfer/calibrated-months/w24/2019-MM-DD/tuned/2019-MM-DD.npz` (symlinks in `w24/all`, home link `cbottle/calibrated/w24`). Format identical to `tuned/2019-07-16.npz`. Frozen with hashes in `v2/sets/cbottle_calibrated_24.{txt,sha256}`, copy in stratodiff `calibrated-noise/out/windows24.sha256`.
+- **Jobs.** Month rounds 22336, 22337, 22339, 22341–22344, 22346, 22446. Windows (ids in `w24/jobs.txt`) 22478, 22482, 22484, 22499, 22502, 22504, 23979, 23983, 24086, 24201, 24222, 24226, 24235, 24238, 24252, 24254, 24415, 24417, 24496, 24499, 24515, 24519, 24785, 24786: all RTX 6000 Ada on gpu/default_partition, in parallel. Table draw 29983 (CPU), training array 29987 (tasks 1–5 = seeds 1–5; runs `full-cbottle_calibrated_24-s{1-30472,2-30474,3-30479,4-30481,5-29987}`), each at 40,000,000 transitions.
+- **GPU-hours (measured, sacct, all attempts): 36.7 of the raised 40 cap.** Rounds 2.8, windows 27.7 (11 preemptions, each resumed from cached blocks), training 6.2 (3 on Ada, 2 on A6000, no preemption). The cost check before the spend estimated 34.6 plus about 9% preemption.
 
 ## How the 2022 station-keeping scores will be read · written Dec 15 ~15:00 ET, before any v2 arm is scored on 2022
 
@@ -164,3 +167,102 @@ Fixed by the main thread with the author's agreement, before opening 2022 for th
 - Generator claim to be tested: calibrated cBottle scores above every other generated source (gp_fitted_24, gp_fitted_312, cBottle original, cBottle tuned), mean over 5 seeds, with the per-seed values and SD shown. If the gap to gp_fitted is inside the seed spread, the text says "comparable to", not "beats".
 - Amount-of-data question: if more ERA5 years or more generated windows raise 2022 hours by more than the seed spread where they did not on 2021, that is reported as a regime-coverage effect and broken down by QBO phase (Jan–Aug vs Sep–Dec 2022). If not, the paper says that amount of training weather did not matter beyond three windows under this protocol.
 - 2021 validation and 2022 test numbers are both shown for every arm.
+
+## Training weather on fleet area coverage · fleet4 (pre-registered Dec 15, before any fleet4 job was submitted; 2021 validation only, never 2022)
+
+Question: does the source of training weather change how well the learned fleet controller does on area coverage? So
+far sources were compared only on single-balloon station keeping. Fixed now; no arms, tasks or settings will be added.
+
+- **Snapshot** `~/balloongym-transfer/fleet4` = fleet3's code byte-for-byte (balloongym, `transfer_fleet_train.py`,
+  `transfer_fleet_valid.py`, `mission_pilot.py`), plus `scripts/fleet4_seeds.sh`, `fleet4_valid.sh`, `fleet4_collect.py`
+  and `sets/` (copies of v2's frozen file lists). SHA256SUMS hash `1cb57f78…` at submission. Runs, scores and logs are
+  on `/share/dean/sps252/balloongym-transfer/fleet4/` (symlinked as `runs/fleet4`, `scores/fleet4`, `fleet4/logs`).
+- **Task.** Fleet area coverage only, pilot-default parameters as in fleet3 (4 balloons, 500 km disk, 48 h, 100 km
+  footprint, 25 km cells; assumed, not tuned).
+- **Arms (4 sources × seeds 1–5).** (1) ERA5 limited: Jan/Apr/Jul 2019 (`sets/limited.txt`). (2) Calibrated cBottle:
+  3 windows (`sets/cbottle_calibrated.txt`). (3) cBottle original: 3 windows (`sets/original.txt`). (4) Fitted random
+  wind: 24 draws (`sets/gp_fitted_24.txt`). Sets with a `.sha256` file are checked in the job; every run's manifest
+  records each training file's SHA-256.
+- **Training, as fleet3.** fleet1 learner defaults, 2,000 PPO iterations of 64 fleet episodes, validation every 50
+  iterations on the 128 ERA5 2021 launches. `--train-missions 39936` for every arm, fleet3's total (equal launches per
+  arm, as in v2): 13,312 launches per window at 3 windows, 1,664 at 24, so at least 128 per window. Five seeds per GPU
+  job, one job per source (array task 1–4 in the order above), `gpu,default_partition`, RTX 6000 Ada, `--requeue`.
+- **Score.** 2021 validation coverage of `params_best` (fleet3's checkpoint rule: best 2021 headline of the 40
+  evaluations), re-scored in float64 by `transfer_fleet_valid.py`. Reported per seed, mean and SD per source. Also
+  shown, not used for the verdict: last checkpoint, and the mean of the last 10 evaluations (best-of-40 is biased upward).
+  Drift 0.068 and steer 0.110 on the same launches are the references (fleet_baselines.md); fleet3's ERA5 archive
+  learned 0.105 ± 0.006 is shown as a reference, not an arm. 2022 is never read or scored here.
+- **What counts as "training weather matters on this task"** (fixed before any result): the difference between two
+  sources' 5-seed means is larger than twice the seed SD, with the seed SD pooled over the four sources (root mean of
+  the four sample variances). If no pair passes, the result is "no visible effect at this seed count". fleet3's archive
+  SD (0.006) suggests a threshold near 0.012 coverage (assumed). Separately reported: whether the ordering of the four
+  means matches station keeping's 2021 order (ERA5 limited 13.98 h > calibrated cBottle 13.30 > fitted random wind 12.96
+  > cBottle original 8.11; v2_validation.md).
+- **Known in advance.** The learned fleet policy is weak (below steer on 2022, near steer on 2021), and area coverage
+  needs less wind precision than station keeping or targets (fleet2). Both may hide a source effect.
+- **Budget.** 8 GPU-hours. Expected about 1.2 GPU-h per source (fleet3), about 5 in all.
+- **Jobs.** Training array 30387 (tasks 1–4 = limited, cbottle_calibrated, original, gp_fitted_24), submitted 14:48 ET. Task 30387_4 (gp_fitted_24) was cancelled after 20 min with no result read beyond its training log. The arm reloads
+  a window and redraws 1,664 launches most iterations, about 7 s per iteration, so it would hit the 4 h limit at about
+  iteration 1,700. Draw cost measured by CPU job 30574: 128 launches 0.8 s, 512 launches 3.3 s, 1,664 launches 15.1 s. Resubmitted unchanged
+  (same settings, same 39,936 launches) as 30720 (array index 4) with a 6.5 h limit; its unfinished 30387 folders hold no trained.json and are not scored.
+
+## Fidelity: what predicts control loss · rebuilt from the record, reframed as exploratory (Dec 15; no flights, no GPU, no 2022)
+
+Goal: make the July fidelity analysis (rank correlation of control lost with wind error and with level-difference error) reproducible end to end, and describe it as exploratory. Details in [fidelity/README.md](fidelity/README.md).
+
+- **Missing record found (measured).** `era5_tropics_jul2021_l18_1h.npz` is at `unicorn:/home/sps252/balloon-records/` (358,123,875 bytes, built 17 Nov by `build_tropics.sh`). SHA-256 `3fdd5acd…20a32` (full hash in the README). Copied to `records/` (git-ignored), nothing written to the cluster.
+- **Rebuilt (measured).** `python paper/fidelity/registered_test.py --record PATH` recomputes both error measures for 41 conditions × 32 launches with `balloon_sim`. Largest difference from the stored flight-row values: 1.9e-6 m/s. The 21 committed rows of `registered_test.csv` and the first 10 rows of `registered_correlations.csv` regenerate with difference 0 (four decimals). Scores are read from stored rows, nothing reflown.
+- **Conditions (counted from the commits).** 21 chosen before results (16 named 5 Nov, 5 added 17 Nov before results) and 20 error models added after. Of the 109 appendix conditions: 13 named 5 Nov, 3 added before results, 93 after (checked against `conditions.csv`).
+- **Result (measured, 32 launches, one date; ties-averaged ranks, 95% over launches).** Wind error / level-difference error: before-results 21: +0.92 [+0.87, +0.96] / +0.40 [+0.27, +0.47]; after-results 20: +0.97 [+0.92, +0.98] / +0.79 [+0.68, +0.87]; all 41: +0.94 [+0.90, +0.96] / +0.51 [+0.44, +0.56]. No interval over dates or over the choice of conditions.
+- **Changed:** `conditions.csv` status `registered` is now `named 5 Nov`; `registered_test.csv` gains 20 error-model rows and a `chosen` column; new `recompute_check.csv`; figure redrawn (21 solid, 20 open).
+- **Amendment, 15:45 ET (before any validation.json existed or any source was compared).** gp_fitted_24 now trains on
+  3,072 launches, 128 per window. That is fleet3's per-window count and the brief's minimum. Before this it used 39,936.
+  Reasons: (1) cdses-compute-01, the only GPU node that does not preempt us, is out of memory. 30720 was estimated to
+  start Dec 16 12:47 and was cancelled. (2) Lab nodes preempted the other tasks 4 times in 40 min. (3) At 39,936 the arm
+  needs about 4.8 GPU-h on one node. With about 2.2 GPU-h already used, that exceeds the 8 GPU-h cap. The 3-window arms
+  keep 39,936 (13,312 per window). This adds a confound: gp_fitted_24 has fewer launches per window (128 vs 13,312) and
+  fewer in total. Weak evidence that this does not matter here (measured, fleet3): ERA5 archive at 128 per window scored 0.105 on
+  2021, and fleet1's one-seed limited pilot at 728 per window scored 0.106. `fleet4_seeds.sh` gained `BG_MISSIONS`
+  (default 39,936). SHA256SUMS hash after the change is `a51804cb…`; the old file is kept as `SHA256SUMS.pre-amend`.
+  Job 32583 (array index 4) excludes portal-compute-03/04 and elor-compute-02. 30387_1/2 were updated to exclude them too.
+
+## v2 station keeping on 2022 · scoring (written 16:25 ET Dec 15, before any v2 policy was scored on 2022)
+
+Opens 2022 for the eleven v2 arms under the reading rule above, with the author's approval. Each policy is scored once.
+
+- **Checkpoint rule (v1's, unchanged).** Each seed is scored with `params_best.npz`, the checkpoint with the best 2021 validation TWR50 on the 128 validation launches, as written by `transfer_train.py` and read by v1's `transfer_score.sh`. ("Final checkpoint rule of v1" above is read as v1's settled rule, which is `params_best`, not `params_last`.) The scorer asserts that `trained.json` has 40,000,000 transitions and the arm and seed it claims.
+- **Test set.** `records/era5_test_coarse/manifest.json` (sha256 `59a86473…`): 12 windows of 2022 (240 h from the 16th of each month), 32 launches each, 384 in all. σ = 3.2 m/s, `--coast` also flies drift (never changes altitude) in every job, as in v1.
+- **55 run folders** (`runs/v2`, one completed attempt with `trained.json` per arm and seed; preempted folders without `trained.json` and the four `smoke-*` runs are ignored):
+  - limited: s1-4955, s2-5041-r1, s3-9873-r1, s4-11545, s5-15667
+  - era5_1y: s1-4956, s2-5928, s3-11001, s4-11633, s5-15811
+  - era5_3y: s1-4957, s2-6349, s3-11118, s4-11911, s5-15812
+  - era5_6y: s1-4958-r1, s2-6685, s3-11166, s4-13156-r1, s5-16483
+  - archive: s1-4959, s2-6933, s3-11167-r1, s4-13400, s5-17081
+  - gp_fitted_24: s1-5037, s2-6934, s3-11190, s4-13488, s5-17148-r1
+  - gp_fitted_312: s1-5038-r1, s2-9689, s3-11193, s4-13906, s5-17422
+  - original: s1-5039-r1, s2-9869, s3-11201, s4-14928, s5-17881
+  - tuned: s1-5040-r1, s2-9870-r2, s3-11487, s4-15548-r1, s5-4899
+  - cbottle_calibrated: s1-17388-r1, s2-17389-r1, s3-17390-r2, s4-17391-r1, s5-13394-r1
+  - cbottle_calibrated_24: s1-30472, s2-30474, s3-30479, s4-30481, s5-29987
+- **Command.** `cd ~/balloongym-transfer/v2 && sbatch scripts/v2_score.sh ARM`, once per arm. `v2_score.sh` is v1's `transfer_score.sh` with only these changes: partition `dean,default_partition` without the dean-compute-02 node pin, `--requeue`, log in `logs/`, and the `/share` venv. Evaluation is unchanged (`transfer_eval.py` sha256 `c25d2a65…`, identical to v1's). Snapshot re-frozen: SHA256SUMS hash `953bfcb7…` (70 entries, adds `scripts/v2_score.sh` `634311db…`); the previous file is `v2-tools/SHA256SUMS.pre-score`. Rows go to `scores/v2/ARM.jsonl` → `/share/dean/sps252/balloongym-transfer/v2/scores`. CPU only (JAX on CPU); no GPU-hours.
+- **Baselines.** Drift comes from `--coast`. The forecast-search planner is not scored: `transfer_eval.py` has no planner path, so flying it on these launches would need new choices (forecast given to the planner, planner settings, replanning interval). Not improvised; left to the main thread.
+- **Disclosure.** While checking v1's scoring runtime, the first and last lines of v1's `score-981388.log` (v1 pilot, limited arm, 2022 monthly TWR50) were displayed. No other v1/v1b 2022 number was read. Nothing in this entry depends on them.
+- **Jobs (submitted 16:21 ET, all COMPLETED first try, none requeued or rerun).** limited 34271, era5_1y 34272, era5_3y 34273, era5_6y 34275, archive 34276 (dean-compute-02); gp_fitted_24 34277, gp_fitted_312 34278, original 34279, tuned 34280, cbottle_calibrated 34281, cbottle_calibrated_24 34282 (scaglione-cpu, default_partition). 1:52–2:20 each, 2,304 rows each (5 policies + drift × 384). **GPU-hours: 0** (CPU only, about 1.2 CPU-hours at 3 CPUs per job). Drift rows are identical across all 11 files (checked). Row hashes in `scores/v2/SHA256SUMS`, job ids in `scores/v2/jobs.txt`.
+- **Result (measured, 2022 test, hours within 50 km of 48, mean ± SD over 5 seeds):** limited 12.14 ± 0.23, era5_1y 12.26 ± 0.31, era5_3y 12.46 ± 0.21, era5_6y 12.50 ± 0.35, archive 12.36 ± 0.16; gp_fitted_24 11.30 ± 0.46, gp_fitted_312 11.21 ± 0.19, original 7.45 ± 0.60, tuned 10.50 ± 0.60, cbottle_calibrated 11.65 ± 0.31, cbottle_calibrated_24 11.76 ± 0.21; drift 2.72. Per seed, QBO split, months and the reading: [v2_test](sources/v2_test.md), figure `v2_test.png`, built by `v2_test.py` from `v2_test.json`.
+- **Reading, per the rule above.** Calibrated cBottle is comparable to gp_fitted_24 (+0.35, inside GP 24's SD 0.46), not above every generated source; it is above gp_fitted_312, tuned and original. Amount of ERA5: on 2022, 3 y and 6 y exceed limited by more than the seed SD and 1 y and archive do not; the only gain new relative to 2021 is 6 y (by 0.02 h over its SD); the gains sit in Jan–Aug (easterly QBO) and vanish in Sep–Dec. More generated windows do not matter on either year. Group order unchanged 2021→2022 (Spearman 0.93). "More than the seed spread" was taken as more than the larger of the two arms' sample SDs; the rule did not fix one.
+- **Not done.** Forecast-search planner baseline (needs design choices, see above). Drift on 2021 (the training validation panel is drawn inside `transfer_train.py`, not from a manifest `transfer_eval.py` reads). `v2_validation.py` now names cbottle_calibrated_24 "cBottle calibrated, 24 windows"; regenerated, other rows unchanged.
+- **Results (measured, added after scoring; nothing rerun; 2021 validation, 128 launches, best checkpoint).** Area
+  coverage, mean ± SD over 5 seeds: ERA5 limited 0.106 ± 0.001, cBottle original 0.090 ± 0.005, fitted random wind
+  0.087 ± 0.010 (one seed 0.105, four 0.079–0.084), calibrated cBottle 0.083 ± 0.003. References: drift 0.068, steer
+  0.110, ERA5 archive (fleet3) 0.105 ± 0.006. Pooled seed SD 0.0058, so the threshold is 0.0116. ERA5 limited beats
+  each generated source by 0.017–0.023, which passes the threshold for all three pairs. The generated sources differ
+  from one another by at most 0.007, which does not pass. The fleet order (ERA5 > original > random wind > calibrated) does not
+  match station keeping (ERA5 > calibrated > random wind > original). Last-checkpoint and last-10 means give the same
+  picture. Table, figure and per-seed values: [fleet_sources](missions/fleet_sources.md).
+- **Runs.** `runs/fleet4/fleet-area-full-{limited,cbottle_calibrated}-s*-30387-r4`, `…-original-s*-30387`,
+  `…-gp_fitted_24-s*-32583-r1`. Earlier attempts (30387 r0–r3, 30720, 32583 r0) have no trained.json and are not
+  scored. Validation CPU jobs 35609 and 37646. Collect: `fleet4/scripts/fleet4_collect.py` →
+  `/share/dean/sps252/balloongym-transfer/fleet4/scores/fleet_sources.json` (copied to paper/missions/).
+- **GPU-hours (measured, sacct, all attempts): 6.2 of 8.** Completed training 4.9 (four jobs of 58–67 min).
+  Preempted or cancelled attempts 1.3: 7 preemptions on portal-compute-02/04, elor-compute-02 and bhattacharjee-compute-02,
+  plus the cancelled 30387_4 and 30720. CPU jobs (draw timing 30574, validation) are not counted.

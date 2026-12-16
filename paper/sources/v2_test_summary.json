@@ -1,0 +1,513 @@
+{
+ "limited": {
+  "label": "ERA5 limited",
+  "windows": 3,
+  "val2021": [
+   13.943980508244268,
+   14.067463927861194,
+   13.873989661066684,
+   14.189063237788265,
+   13.807583454612862
+  ],
+  "val2021_scored": [
+   15.124219528050162,
+   14.689844428910874,
+   14.90156330249738,
+   14.959375730599277,
+   15.166016453993507
+  ],
+  "test2022": [
+   12.467838541666667,
+   12.190625,
+   11.89296875,
+   12.184505208333333,
+   11.939583333333333
+  ],
+  "jan_aug": [
+   12.33046875,
+   11.8689453125,
+   11.6611328125,
+   12.00625,
+   11.6333984375
+  ],
+  "sep_dec": [
+   12.742578125,
+   12.833984375,
+   12.356640625,
+   12.541015625,
+   12.551953125
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-limited-s1-4955/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-limited-s2-5041-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-limited-s3-9873-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-limited-s4-11545/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-limited-s5-15667/params_best.npz"
+  ]
+ },
+ "era5_1y": {
+  "label": "ERA5 1 y",
+  "windows": 24,
+  "val2021": [
+   14.5265862302074,
+   14.384168955257765,
+   14.365304057862993,
+   14.299242441535599,
+   14.410938246997402
+  ],
+  "val2021_scored": [
+   15.459375781472772,
+   15.3425789141329,
+   15.348828896996565,
+   15.162891411571763,
+   15.47617268410977
+  ],
+  "test2022": [
+   12.526953125,
+   11.722135416666667,
+   12.370442708333334,
+   12.400390625,
+   12.270703125
+  ],
+  "jan_aug": [
+   12.2625,
+   11.7259765625,
+   11.989453125,
+   12.0466796875,
+   12.0107421875
+  ],
+  "sep_dec": [
+   13.055859375,
+   11.714453125,
+   13.132421875,
+   13.1078125,
+   12.790625
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_1y-s1-4956/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_1y-s2-5928/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_1y-s3-11001/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_1y-s4-11633/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_1y-s5-15811/params_best.npz"
+  ]
+ },
+ "era5_3y": {
+  "label": "ERA5 3 y",
+  "windows": 72,
+  "val2021": [
+   14.212638611569727,
+   14.749035692246466,
+   14.052528314607438,
+   14.251816005432321,
+   14.302206627860228
+  ],
+  "val2021_scored": [
+   15.395313279354014,
+   15.52421953564044,
+   15.205860112910159,
+   14.90546949848067,
+   15.233985100057907
+  ],
+  "test2022": [
+   12.710807291666667,
+   12.639583333333333,
+   12.259635416666667,
+   12.262109375,
+   12.408854166666666
+  ],
+  "jan_aug": [
+   12.426171875,
+   12.5615234375,
+   12.005859375,
+   12.4494140625,
+   12.4330078125
+  ],
+  "sep_dec": [
+   13.280078125,
+   12.795703125,
+   12.7671875,
+   11.8875,
+   12.360546875
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_3y-s1-4957/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_3y-s2-6349/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_3y-s3-11118/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_3y-s4-11911/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_3y-s5-15812/params_best.npz"
+  ]
+ },
+ "era5_6y": {
+  "label": "ERA5 6 y",
+  "windows": 144,
+  "val2021": [
+   14.171301298617276,
+   13.889017263324657,
+   14.628194655216408,
+   14.33713308136965,
+   13.894026453339714
+  ],
+  "val2021_scored": [
+   15.129297666368075,
+   15.119922620127909,
+   15.225000823731534,
+   15.179688184638508,
+   15.469922667718492
+  ],
+  "test2022": [
+   12.255598958333334,
+   12.886458333333334,
+   12.359895833333333,
+   12.139583333333333,
+   12.852994791666667
+  ],
+  "jan_aug": [
+   12.1728515625,
+   12.7599609375,
+   12.0513671875,
+   11.7703125,
+   12.920703125
+  ],
+  "sep_dec": [
+   12.42109375,
+   13.139453125,
+   12.976953125,
+   12.878125,
+   12.717578125
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_6y-s1-4958-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_6y-s2-6685/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_6y-s3-11166/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_6y-s4-13156-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-era5_6y-s5-16483/params_best.npz"
+  ]
+ },
+ "archive": {
+  "label": "ERA5 archive",
+  "windows": 312,
+  "val2021": [
+   13.93582333714756,
+   14.29005129930481,
+   13.774035652058528,
+   14.2040218628176,
+   13.894715796279556
+  ],
+  "val2021_scored": [
+   14.781641338253394,
+   14.998047625645995,
+   14.783985156216659,
+   15.298438297002576,
+   15.14765703852754
+  ],
+  "test2022": [
+   12.497265625,
+   12.408203125,
+   12.376041666666667,
+   12.078125,
+   12.436067708333333
+  ],
+  "jan_aug": [
+   12.119140625,
+   12.274609375,
+   12.4390625,
+   11.7681640625,
+   12.446484375
+  ],
+  "sep_dec": [
+   13.253515625,
+   12.675390625,
+   12.25,
+   12.698046875,
+   12.415234375
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-archive-s1-4959/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-archive-s2-6933/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-archive-s3-11167-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-archive-s4-13400/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-archive-s5-17081/params_best.npz"
+  ]
+ },
+ "gp_fitted_24": {
+  "label": "GP fitted 24",
+  "windows": 24,
+  "val2021": [
+   12.967394952141845,
+   12.833019966334927,
+   13.097909697598558,
+   13.273346270448254,
+   12.625873817261034
+  ],
+  "val2021_scored": [
+   13.898438267293386,
+   14.003516375552863,
+   13.92773511854466,
+   14.250000717700459,
+   14.372266411199234
+  ],
+  "test2022": [
+   11.123567708333333,
+   11.431640625,
+   10.587369791666667,
+   11.661979166666667,
+   11.708854166666667
+  ],
+  "jan_aug": [
+   10.838671875,
+   11.423828125,
+   10.5423828125,
+   11.406640625,
+   11.6791015625
+  ],
+  "sep_dec": [
+   11.693359375,
+   11.447265625,
+   10.67734375,
+   12.17265625,
+   11.768359375
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_24-s1-5037/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_24-s2-6934/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_24-s3-11190/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_24-s4-13488/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_24-s5-17148-r1/params_best.npz"
+  ]
+ },
+ "gp_fitted_312": {
+  "label": "GP fitted 312",
+  "windows": 312,
+  "val2021": [
+   13.188258963863037,
+   12.88108983459225,
+   13.002826964619624,
+   12.80643448124722,
+   13.119692769908237
+  ],
+  "val2021_scored": [
+   14.219922590302303,
+   14.33593826147262,
+   14.401172643410973,
+   14.266016357461922,
+   14.116797603084706
+  ],
+  "test2022": [
+   11.420442708333333,
+   11.341015625,
+   11.230208333333334,
+   10.95,
+   11.121223958333333
+  ],
+  "jan_aug": [
+   11.319140625,
+   11.0927734375,
+   10.8130859375,
+   10.9419921875,
+   10.7537109375
+  ],
+  "sep_dec": [
+   11.623046875,
+   11.8375,
+   12.064453125,
+   10.966015625,
+   11.85625
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_312-s1-5038-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_312-s2-9689/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_312-s3-11193/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_312-s4-13906/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-gp_fitted_312-s5-17422/params_best.npz"
+  ]
+ },
+ "original": {
+  "label": "cBottle original",
+  "windows": 3,
+  "val2021": [
+   7.780101502300514,
+   8.324242172256003,
+   8.534628205932677,
+   8.169278923456337,
+   7.746025223606814
+  ],
+  "val2021_scored": [
+   10.071094233775511,
+   10.48828185768798,
+   9.802344283671118,
+   10.125781815033406,
+   9.390625567990355
+  ],
+  "test2022": [
+   7.23828125,
+   8.288020833333333,
+   6.962109375,
+   7.842317708333334,
+   6.91953125
+  ],
+  "jan_aug": [
+   7.2294921875,
+   8.58359375,
+   7.4669921875,
+   7.9822265625,
+   7.2115234375
+  ],
+  "sep_dec": [
+   7.255859375,
+   7.696875,
+   5.95234375,
+   7.5625,
+   6.335546875
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-original-s1-5039-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-original-s2-9869/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-original-s3-11201/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-original-s4-14928/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-original-s5-17881/params_best.npz"
+  ]
+ },
+ "tuned": {
+  "label": "cBottle tuned",
+  "windows": 3,
+  "val2021": [
+   11.161098934456652,
+   11.131870988386629,
+   11.614890319103484,
+   12.063511667047244,
+   11.379021745476434
+  ],
+  "val2021_scored": [
+   13.107422589557245,
+   13.422656936687417,
+   13.028125654323958,
+   13.10937570151873,
+   13.131641309824772
+  ],
+  "test2022": [
+   10.018880208333334,
+   10.735807291666667,
+   11.341145833333334,
+   10.53046875,
+   9.850390625
+  ],
+  "jan_aug": [
+   10.289453125,
+   10.8685546875,
+   11.742578125,
+   10.4486328125,
+   10.009375
+  ],
+  "sep_dec": [
+   9.477734375,
+   10.4703125,
+   10.53828125,
+   10.694140625,
+   9.532421875
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-tuned-s1-5040-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-tuned-s2-9870-r2/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-tuned-s3-11487/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-tuned-s4-15548-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-tuned-s5-4899/params_best.npz"
+  ]
+ },
+ "cbottle_calibrated": {
+  "label": "cBottle calibrated",
+  "windows": 3,
+  "val2021": [
+   13.090212085051462,
+   13.566315039245906,
+   13.590809523018406,
+   13.312454744235284,
+   12.934008024626083
+  ],
+  "val2021_scored": [
+   14.223047658917494,
+   14.377344465698116,
+   14.480860122595914,
+   14.278125712531619,
+   14.347266294644214
+  ],
+  "test2022": [
+   11.664583333333333,
+   11.67578125,
+   11.55078125,
+   11.25078125,
+   12.10625
+  ],
+  "jan_aug": [
+   11.5673828125,
+   11.662890625,
+   11.4123046875,
+   11.1294921875,
+   11.93125
+  ],
+  "sep_dec": [
+   11.858984375,
+   11.7015625,
+   11.827734375,
+   11.493359375,
+   12.45625
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated-s1-17388-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated-s2-17389-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated-s3-17390-r2/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated-s4-17391-r1/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated-s5-13394-r1/params_best.npz"
+  ]
+ },
+ "cbottle_calibrated_24": {
+  "label": "cBottle calibrated, 24 windows",
+  "windows": 24,
+  "val2021": [
+   13.736857319976586,
+   13.630101809825968,
+   13.63979849109755,
+   13.456342607928331,
+   13.028470331022296
+  ],
+  "val2021_scored": [
+   14.831641411059536,
+   14.60898514778819,
+   14.496094463858753,
+   14.624219511053525,
+   14.64296955394093
+  ],
+  "test2022": [
+   11.599869791666666,
+   11.669010416666667,
+   11.938411458333333,
+   11.579166666666667,
+   12.025520833333333
+  ],
+  "jan_aug": [
+   11.820703125,
+   11.739453125,
+   11.834765625,
+   11.540234375,
+   12.0103515625
+  ],
+  "sep_dec": [
+   11.158203125,
+   11.528125,
+   12.145703125,
+   11.65703125,
+   12.055859375
+  ],
+  "params": [
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated_24-s1-30472/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated_24-s2-30474/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated_24-s3-30479/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated_24-s4-30481/params_best.npz",
+   "/home/sps252/balloongym-transfer/runs/v2/full-cbottle_calibrated_24-s5-29987/params_best.npz"
+  ]
+ },
+ "drift": {
+  "test2022": 2.716015625,
+  "jan_aug": 2.959765625,
+  "sep_dec": 2.228515625
+ }
+}

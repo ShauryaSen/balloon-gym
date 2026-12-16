@@ -1,16 +1,30 @@
-"""Recompute the pre-registered fidelity test and label every appendix condition.
+"""Exploratory analysis: which measure of forecast error predicts the loss of control? Plus the condition labels.
 
-Run from the repository root (NumPy and Matplotlib, no cluster):
+Across forecast-degradation conditions for July station keeping, rank the conditions by the share of control
+they lose and ask how that ranking relates to (a) the error in the wind and (b) the error in the differences
+between adjacent levels. Run from the repository root (NumPy, Matplotlib and the repository's JAX):
 
-    .venv/bin/python paper/fidelity/registered_test.py
+    .venv/bin/python paper/fidelity/registered_test.py --record records/era5_tropics_jul2021_l18_1h.npz
 
-Reads results/rows-fidelity-2026-11-17.jsonl, checks it against the table published in
-docs/fidelity-results-2026-11-17.md, and writes registered_test.csv, registered_correlations.csv,
-conditions.csv, registered_test.pdf and registered_test.png beside this file.
+The record is not in the repository. Its SHA-256 and where it lives are in README.md. The script
+
+  1. checks the record's SHA-256;
+  2. recomputes both error measures from the record for every condition and launch, and checks them against the
+     values stored in the flight rows (max difference printed, written to recompute_check.csv);
+  3. reads the flown scores from results/rows-fidelity-2026-11-17.jsonl (21 conditions, chosen before the results)
+     and results/rows-errors-2026-11-18.jsonl (20 error models, chosen after), checks the first against
+     docs/fidelity-results-2026-11-17.md;
+  4. writes registered_test.csv, registered_correlations.csv, conditions.csv, registered_test.pdf and .png.
+
+No flight is rerun. File names keep "registered" because the 17 November write-up and the paper's references use
+them; the analysis is exploratory (see README.md). `--out DIR` writes the outputs elsewhere.
 """
 
+import argparse
 import csv
+import hashlib
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -22,8 +36,13 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+OUT = HERE
 ROWS = ROOT / "results" / "rows-fidelity-2026-11-17.jsonl"
+ROWS_ERRORS = ROOT / "results" / "rows-errors-2026-11-18.jsonl"
 PUBLISHED = ROOT / "docs" / "fidelity-results-2026-11-17.md"
+
+RECORD_SHA256 = "3fdd5acd7032ee0aeadc9dadf1592ea45dcc969bb7b909ce921d8be294f20a32"
+TOLERANCE_MS = 1e-4  # stored and recomputed errors are float32 results of the same code; they agree to ~3e-7
 
 N = 32
 DRAWS = 10_000
@@ -42,36 +61,135 @@ TWICE = [("offset", 2.0), ("offset_altitude", 2.0)]
 SHAPE_KEYS = [(c, s) for c, s, _ in SHAPES]
 LADDER_KEYS = [(c, 0.0) for c in LEVELS + FRAMES + GRID]
 NOV5_LADDERS = [(c, 0.0) for c in LEVELS + FRAMES + GRID if c not in ("levels:10", "frames:3")]
+ERROR_MODELS = ("simplex", "gp_ble", "gp_fitted", "persistence_scaled")
+ERROR_SIZES = (0.5, 1.0, 2.0, 3.5, 5.0)  # m/s per component
+ERROR_KEYS = [(m, s) for m in ERROR_MODELS for s in ERROR_SIZES]
+
+NAMED, BEFORE_RESULTS, AFTER_RESULTS = "named 5 Nov", "added before results", "added after results"
+NOV5_KEYS = NOV5_LADDERS + [k for k in SHAPE_KEYS if k[0] != "persistence"]
+BEFORE_KEYS = [("levels:10", 0.0), ("frames:3", 0.0), ("persistence", 0.0)] + TWICE
 
 
-# --- the registered test -----------------------------------------------------------------------------------------
+def chosen(key):
+    """When the condition was chosen, relative to the first results (17 November): see README.md"""
+    if key in NOV5_KEYS:
+        return NAMED
+    if key in BEFORE_KEYS:
+        return BEFORE_RESULTS
+    if key in ERROR_KEYS:
+        return AFTER_RESULTS
+    raise ValueError(key)
+
+
+def pre_chosen(key):
+    return chosen(key) != AFTER_RESULTS
+
+
+def label(key):
+    """The appendix's name for a condition: error models are `model@size`, the rest `copy` (and `copy at 2x`)"""
+    if key in ERROR_KEYS:
+        return f"{key[0]}@{key[1]:g}"
+    return key[0] if key[1] in (0.0, 1.0) else f"{key[0]} at {key[1]:g}x"
+
+
+# --- the record -----------------------------------------------------------------------------------------------------
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 22), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def recompute_errors(record, keys, data):
+    """Both error measures from the weather itself, per condition and launch, against the flight rows' values.
+
+    The copy is built exactly as scripts/run_fidelity.py builds it: the seed's error key, sizes in multiples of a
+    day-old forecast's error for the base arm and in m/s for the error models, readings off."""
+    sys.path.insert(0, str(ROOT))
+    from balloon_sim import degrade
+    from balloon_sim.cells import keys as seed_keys
+    from balloon_sim.config import BeliefConfig
+    from balloon_sim.fidelity import LAUNCH_BAND
+    from balloon_sim.wind import load_record
+
+    truth, earlier = load_record(record), load_record(record, "forecast_")
+    one_x = degrade.error_size(truth, earlier, LAUNCH_BAND)
+    stored_one_x = {r["one_x_ms"] for r in rows_of(ROWS) + rows_of(ROWS_ERRORS)}
+    if len(stored_one_x) != 1 or abs(one_x - stored_one_x.pop()) > 1e-5:
+        raise ValueError(f"1x error {one_x} does not match the flight rows")
+    print(f"1x a day-old forecast: {one_x:.4f} m/s per component, from the record", flush=True)
+
+    check = []
+    for key in keys:
+        copy, size = key
+        size_ms = size if key in ERROR_KEYS else size * one_x
+        wind, level = np.zeros(N), np.zeros(N)
+        for seed in range(N):
+            made = degrade.copy(copy, truth, seed_keys(seed)[1], BeliefConfig(), size_ms, earlier, LAUNCH_BAND)
+            e = degrade.errors(truth, made, LAUNCH_BAND)
+            wind[seed], level[seed] = e["wind_error_ms"], e["level_difference_error_ms"]
+        check.append({"condition": label(key), "arm": "errors" if key in ERROR_KEYS else "base", "n_launches": N,
+                      "max_abs_diff_wind_ms": float(np.abs(wind - data[key]["wind"]).max()),
+                      "max_abs_diff_level_ms": float(np.abs(level - data[key]["level"]).max())})
+        print(f"  recomputed {label(key):24s} max |diff| wind {check[-1]['max_abs_diff_wind_ms']:.1e}  "
+              f"level {check[-1]['max_abs_diff_level_ms']:.1e}", flush=True)
+    worst = max(max(c["max_abs_diff_wind_ms"], c["max_abs_diff_level_ms"]) for c in check)
+    print(f"largest difference between recomputed and stored errors, {len(check)} conditions x {N} launches: {worst:.2e} m/s")
+    if worst > TOLERANCE_MS:
+        raise ValueError(f"recomputed errors differ from the flight rows by {worst} m/s (> {TOLERANCE_MS})")
+    write_csv(OUT / "recompute_check.csv", [{k: (f"{v:.2e}" if isinstance(v, float) else v) for k, v in c.items()} for c in check])
+    return worst
+
+
+# --- the analysis -------------------------------------------------------------------------------------------------
+
+
+def rows_of(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 def load():
-    """Per copy of the base arm: per-launch TWR50, wind error and level-difference error, in seed order"""
-    rows = [json.loads(line) for line in ROWS.read_text().splitlines() if line.strip()]
-    coast, base = {}, defaultdict(dict)
-    for r in rows:
-        if r["controller"] == "coast":
-            coast[r["seed"]] = r["covered_fraction"]
-        elif r["arm"] == "base":
-            if r["seed"] in base[(r["copy"], r["size"])]:
-                raise ValueError("duplicate flight")
-            base[(r["copy"], r["size"])][r["seed"]] = r
+    """Per condition: per-launch TWR50, wind error and level-difference error, in seed order.
 
-    def column(key, field):
-        if sorted(base[key]) != list(range(N)):
+    Conditions chosen before results are the base arm of the 17 November sweep; those chosen after are the
+    error-model arm of 18 November. Both fly MPC without readings in the 16 July 2021 weather, 32 paired launches,
+    so one truth and one coast baseline serve both (checked)."""
+    coast, base, truths = {}, defaultdict(dict), {}
+    for arm, path in (("base", ROWS), ("errors", ROWS_ERRORS)):
+        c, b = {}, defaultdict(dict)
+        for r in rows_of(path):
+            if r["controller"] == "coast":
+                c[r["seed"]] = r["covered_fraction"]
+            elif r["arm"] == arm:
+                if r["seed"] in b[(r["copy"], r["size"])]:
+                    raise ValueError("duplicate flight")
+                b[(r["copy"], r["size"])][r["seed"]] = r
+        truths[arm] = (c, b)
+
+    def column(table, key, field):
+        if sorted(table[key]) != list(range(N)):
             raise ValueError(f"missing launches for {key}")
-        return np.array([base[key][i][field] for i in range(N)])
+        return np.array([table[key][i][field] for i in range(N)])
 
-    truth = column(("truth", 0.0), "covered_fraction")
-    coast = np.array([coast[i] for i in range(N)])
+    (coast_b, base), (coast_e, errors) = truths["base"], truths["errors"]
+    truth = column(base, ("truth", 0.0), "covered_fraction")
+    if not (np.array_equal(truth, column(errors, ("truth", 0.0), "covered_fraction")) and coast_b == coast_e):
+        raise ValueError("the two sweeps do not share a truth and a coast baseline")
+    coast = np.array([coast_b[i] for i in range(N)])
     keys = sorted(k for k in base if k[0] != "truth")
     if set(keys) != set(LADDER_KEYS + SHAPE_KEYS + TWICE):
         raise ValueError(f"unexpected base arm: {keys}")
-    data = {k: {"twr": column(k, "covered_fraction"), "wind": column(k, "wind_error_ms"),
-                "level": column(k, "level_difference_error_ms")} for k in keys}
-    return truth, coast, keys, data
+    if set(k for k in errors if k[0] != "truth") != set(ERROR_KEYS):
+        raise ValueError("unexpected error-model arm")
+    data = {}
+    for table, ks in ((base, keys), (errors, ERROR_KEYS)):
+        for k in ks:
+            data[k] = {"twr": column(table, k, "covered_fraction"), "wind": column(table, k, "wind_error_ms"),
+                       "level": column(table, k, "level_difference_error_ms")}
+    return truth, coast, keys + ERROR_KEYS, data
 
 
 def lost(truth, copy, coast, picks):
@@ -154,10 +272,14 @@ def write_csv(path, rows, header=None):
             w.writerow({k: (f"{v:.4f}" if isinstance(v, float) else v) for k, v in r.items()})
 
 
-def registered_test():
+def analysis(record):
     truth, coast, keys, data = load()
     everyone = np.arange(N)[None]
     picks = np.random.default_rng(0).integers(0, N, (DRAWS, N))
+
+    if sha256(record) != RECORD_SHA256:
+        raise ValueError(f"{record} is not the record the flights used (expected SHA-256 {RECORD_SHA256})")
+    recompute_errors(record, keys, data)
 
     table = []
     for k in keys:
@@ -166,20 +288,24 @@ def registered_test():
                       "control_lost": float(lost(truth, data[k]["twr"], coast, everyone)[0]),
                       "lost_lo": low, "lost_hi": high, "twr50_pct": float(100 * data[k]["twr"].mean()),
                       "wind_error_ms": float(data[k]["wind"].mean()),
-                      "level_difference_error_ms": float(data[k]["level"].mean()), "n_launches": N})
-    check_against_published(keys, [r["control_lost"] for r in table], [r["wind_error_ms"] for r in table],
-                            [r["level_difference_error_ms"] for r in table])
-    write_csv(HERE / "registered_test.csv", table)
+                      "level_difference_error_ms": float(data[k]["level"].mean()), "n_launches": N,
+                      "chosen": chosen(k)})
+    first = [r for r in table if pre_chosen((r["copy"], r["size"]))]  # the 21 base-arm rows, in the old order
+    check_against_published([(r["copy"], r["size"]) for r in first], [r["control_lost"] for r in first],
+                            [r["wind_error_ms"] for r in first], [r["level_difference_error_ms"] for r in first])
+    write_csv(OUT / "registered_test.csv", table)
 
+    base_keys = [k for k in keys if k not in ERROR_KEYS]
     no_twice = LADDER_KEYS + SHAPE_KEYS
-    nov5 = NOV5_LADDERS + [k for k in SHAPE_KEYS if k[0] != "persistence"]
     corr = []
-    corr += correlations(keys, data, truth, coast, keys, picks, "all base-arm conditions (registered test)")
+    corr += correlations(keys, data, truth, coast, base_keys, picks, "chosen before results: all 21 conditions")
     corr += correlations(keys, data, truth, coast, SHAPE_KEYS, picks, "five shapes at 1x", wind_varies=False)
-    corr += correlations(keys, data, truth, coast, no_twice, picks, "without the two 2x offsets")
-    corr += correlations(keys, data, truth, coast, nov5, picks, "only conditions in the 5 Nov text")
-    corr += correlations(keys, data, truth, coast, LADDER_KEYS, picks, "ladders only")
-    write_csv(HERE / "registered_correlations.csv", corr)
+    corr += correlations(keys, data, truth, coast, no_twice, picks, "chosen before results, without the two 2x offsets")
+    corr += correlations(keys, data, truth, coast, NOV5_KEYS, picks, "chosen before results: only those in the 5 Nov text")
+    corr += correlations(keys, data, truth, coast, LADDER_KEYS, picks, "chosen before results: ladders only")
+    corr += correlations(keys, data, truth, coast, ERROR_KEYS, picks, "chosen after results: 20 error models")
+    corr += correlations(keys, data, truth, coast, keys, picks, "all 41 conditions")
+    write_csv(OUT / "registered_correlations.csv", corr)
 
     print(f"truth TWR50 {100 * truth.mean():.2f}%, coast {100 * coast.mean():.2f}%")
     for r in table:
@@ -209,57 +335,54 @@ def registered_test():
 
 
 def figure(table, corr):
-    ink, label, grid, other = "#191919", "#666666", "#e3e3e3", "#a8a8a8"
-    colors = ["#2a78d6", "#1baf7a", "#eda100", "#008300", "#4a3aa7"]
-    markers = ["o", "s", "^", "D", "v"]
+    """Control lost against each error measure, one point per condition; before-results solid, after-results open.
+    Each panel states the rank correlation (ties averaged) with its 95% interval over launches, both sets."""
+    ink, label_c, grid = "#191919", "#555555", "#e6e6e6"
+    before_c, after_c = "#1f5fa8", "#c4560a"
     mpl.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8, "text.color": ink, "axes.labelcolor": ink,
-                         "xtick.color": label, "ytick.color": label, "axes.spines.top": False,
+                         "xtick.color": label_c, "ytick.color": label_c, "axes.spines.top": False,
                          "axes.spines.right": False, "axes.edgecolor": "#999999", "axes.linewidth": 0.65,
                          "pdf.fonttype": 42})
-    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.3), sharey=True)
-    fig.subplots_adjust(left=0.085, right=0.99, bottom=0.285, top=0.84, wspace=0.09)
-    main = corr[0]
-    panels = [("wind_error_ms", "a   Wind error", main["rho_wind"], "Wind error (m/s)"),
-              ("level_difference_error_ms", "b   Level-difference error", main["rho_level"],
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.55), sharey=True)
+    fig.subplots_adjust(left=0.085, right=0.99, bottom=0.25, top=0.76, wspace=0.09)
+    pick = {r["set"]: r for r in corr if r["ranks"] == "average ranks for ties"}
+    sets = [("chosen before results: all 21 conditions", "Before results"),
+            ("all 41 conditions", "All")]
+    panels = [("wind_error_ms", "a   Wind error", "rho_wind", "Error in the wind (m/s)"),
+              ("level_difference_error_ms", "b   Level-difference error", "rho_level",
                "Error in level-to-level differences (m/s)")]
-    by_key = {(r["copy"], r["size"]): r for r in table}
     for ax, (field, title, rho, xlabel) in zip(axes, panels):
         ax.grid(color=grid, lw=0.55)
         ax.set_axisbelow(True)
         for r in table:
-            key = (r["copy"], r["size"])
-            if key in LADDER_KEYS:
-                ax.scatter(r[field], r["control_lost"], s=20, color=other, edgecolors="white", linewidths=0.5,
-                           zorder=3, label="Coarsened copy (14)")
-        # the five shapes share one wind error by design, so spread them sideways in panel a to keep them apart
-        spread = (-0.36, -0.18, 0.0, 0.18, 0.36) if field == "wind_error_ms" else (-0.03, 0, 0.03, 0, 0)
-        for (copy, size, name), color, marker, dx in zip(SHAPES, colors, markers, spread):
-            r = by_key[(copy, size)]
-            ax.errorbar(r[field] + dx, r["control_lost"],
-                        yerr=[[r["control_lost"] - r["lost_lo"]], [r["lost_hi"] - r["control_lost"]]],
-                        fmt=marker, ms=6, color=color, mec="white", mew=0.6, elinewidth=0.9, zorder=5, label=name)
-        for (copy, size), color, marker in zip(TWICE, colors, markers):
-            r = by_key[(copy, size)]
-            ax.scatter(r[field], r["control_lost"], s=32, marker=marker, facecolors="white", edgecolors=color,
-                       linewidths=1.2, zorder=4, label="Offsets at 2x (hollow)")
-        ax.text(0, 1.11, title, transform=ax.transAxes, fontsize=9.5, weight="bold")
-        ax.text(0, 1.03, f"Rank correlation over 21 conditions: {rho:+.2f}", transform=ax.transAxes, color=label)
+            if pre_chosen((r["copy"], r["size"])):
+                ax.scatter(r[field], r["control_lost"], s=22, marker="o", color=before_c, edgecolors="white",
+                           linewidths=0.5, zorder=4, label="Chosen before results (21)")
+            else:
+                ax.scatter(r[field], r["control_lost"], s=26, marker="D", facecolors="white", edgecolors=after_c,
+                           linewidths=1.0, zorder=3, label="Chosen after results (20)")
+        ax.text(0, 1.28, title, transform=ax.transAxes, fontsize=9.5, weight="bold")
+        for i, (name, short) in enumerate(sets):
+            c = pick[name]
+            lo, hi = c[rho + "_launch_lo"], c[rho + "_launch_hi"]
+            ax.text(0, 1.16 - 0.1 * i, f"{short}, n = {c['n_conditions']}:  ρ = {c[rho]:+.2f} [{lo:+.2f}, {hi:+.2f}]",
+                    transform=ax.transAxes, color=before_c if i == 0 else ink, fontsize=7.4)
         ax.set_xlabel(xlabel)
-        ax.set_ylim(-0.02, 1.12)
+        ax.set_ylim(-0.04, 1.12)
         ax.tick_params(length=0, pad=3)
     axes[0].set_ylabel("Share of control lost")
     handles, names = axes[0].get_legend_handles_labels()
     unique = dict(zip(names, handles))
-    fig.legend(unique.values(), unique.keys(), loc="lower center", ncol=4, frameon=False,
-               handletextpad=0.3, columnspacing=1.2)
-    fig.savefig(HERE / "registered_test.pdf", metadata={"CreationDate": None})
-    fig.savefig(HERE / "registered_test.png", dpi=220)
+    fig.legend(unique.values(), unique.keys(), loc="lower center", ncol=2, frameon=False,
+               handletextpad=0.3, columnspacing=1.6)
+    fig.savefig(OUT / "registered_test.pdf", metadata={"CreationDate": None})
+    fig.savefig(OUT / "registered_test.png", dpi=220)
     plt.close(fig)
 
 
 # --- when was each appendix condition added? ----------------------------------------------------------------------
 
-REGISTERED, BEFORE, AFTER = "registered", "added before results", "added after results"
+REGISTERED, BEFORE, AFTER = NAMED, BEFORE_RESULTS, AFTER_RESULTS  # "registered" in the 17 November write-up
 DESIGN_DOC = "docs/fidelity-design-2026-11-06.md"
 
 
@@ -316,7 +439,7 @@ def conditions():
         raise ValueError(f"expected 109 conditions, found {len(out)}")
     if sum(r["main_tex"] != "none" for r in out) != len(USED):
         raise ValueError("a main.tex entry names a condition that does not exist")
-    write_csv(HERE / "conditions.csv", out)
+    write_csv(OUT / "conditions.csv", out)
     for field in ("status", "wind_copy_status"):
         for status in (REGISTERED, BEFORE, AFTER):
             n = {c: sum(r[field] == status and r["controller"] == c for r in out) for c in ("planner", "learner")}
@@ -324,6 +447,17 @@ def conditions():
     print(f"used in main.tex {len(USED)}, unused {len(out) - len(USED)}")
 
 
-if __name__ == "__main__":
-    figure(*registered_test())
+def main():
+    global OUT
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("--record", required=True, type=Path, help="era5_tropics_jul2021_l18_1h.npz (SHA-256 in README.md)")
+    ask.add_argument("--out", type=Path, default=HERE, help="where to write the CSVs and the figure (default: beside this file)")
+    asked = ask.parse_args()
+    OUT = asked.out.resolve()
+    OUT.mkdir(parents=True, exist_ok=True)
+    figure(*analysis(asked.record))
     conditions()
+
+
+if __name__ == "__main__":
+    main()
