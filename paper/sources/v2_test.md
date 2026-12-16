@@ -7,6 +7,9 @@ column is the last-quarter mean of training (as in v2_validation.md); the scored
 selected as the best of ~63 evaluations, so it is biased upward. Mean and sample SD across 5 seeds. QBO split:
 Jan-Aug 2022 (easterly, 256 launches) vs Sep-Dec (128). Historical weather (ERA5), not real flight. Built by
 `v2_test.py` from `v2_test.json` (per policy and month: ticks within 50 km, steps, launches).
+Reference rows: the package's built-in station-keeping MPC (12 h horizon, replanning every 72 min, default settings,
+untuned), scored once per split by `bg.evaluate` on the same launches; cells are the mean over launches with a 95 %
+bootstrap interval over launches in brackets (one controller, no seeds). Per launch in `v2_test_reference.json`.
 
 | Arm | Windows | 2021 val. (last quarter), seeds 1-5 | 2021 mean ± SD | 2021 val. of scored checkpoint, mean ± SD | 2022 test, seeds 1-5 | 2022 mean ± SD | 2022 Jan-Aug (easterly QBO) | 2022 Sep-Dec | Sep-Dec minus Jan-Aug |
 |---|---|---|---|---|---|---|---|---|---|
@@ -23,7 +26,8 @@ Jan-Aug 2022 (easterly, 256 launches) vs Sep-Dec (128). Historical weather (ERA5
 | cBottle calibrated | 3 | 13.09, 13.57, 13.59, 13.31, 12.93 | 13.30 ± 0.29 | 14.34 ± 0.10 | 11.66, 11.68, 11.55, 11.25, 12.11 | 11.65 ± 0.31 | 11.54 ± 0.30 | 11.87 ± 0.36 | +0.33 |
 | cBottle calibrated, 24 windows | 24 | 13.74, 13.63, 13.64, 13.46, 13.03 | 13.50 ± 0.28 | 14.64 ± 0.12 | 11.60, 11.67, 11.94, 11.58, 12.03 | 11.76 ± 0.21 | 11.79 ± 0.17 | 11.71 ± 0.40 | -0.08 |
 | Drift (no control, baseline) | n/a | not run | n/a | n/a | one controller | 2.72 | 2.96 | 2.23 | -0.73 |
-| Forecast-search planner (baseline) | n/a | not run | n/a | n/a | not run | n/a | n/a | n/a | n/a |
+| Forecast-search planner (MPC on forecast + readings, baseline) | n/a | one controller | 12.47 [10.59, 14.41] | n/a | one controller | 11.08 [10.04, 12.24] | 10.85 [9.49, 12.24] | 11.56 [9.64, 13.54] | +0.71 |
+| Forecast-search planner on the true wind (upper reference) | n/a | one controller | 20.59 [18.03, 23.18] | n/a | one controller | 18.93 [17.44, 20.53] | 18.88 [16.99, 20.90] | 19.03 [16.44, 21.67] | +0.14 |
 
 ## Reading (ledger rule applied literally)
 
@@ -33,6 +37,24 @@ A gap is "more than the seed spread" when it exceeds the larger of the two arms'
 2. Amount of ERA5: on 2022, 3 y (+0.32) and 6 y (+0.36) beat limited by more than the seed spread, 1 y (+0.12) and archive (+0.22) do not; on 2021, 1 y and 3 y did and 6 y did not, so the only gain new on 2022 is 6 y, by 0.02 h over its SD. The 2022 gains sit in Jan-Aug (easterly QBO: 3 y +0.48, archive +0.31, 6 y +0.44 inside its 0.49 SD) and vanish in Sep-Dec (+0.01 to +0.22, all inside). There is no monotone trend in years (archive is below 3 y and 6 y).
 3. More generated windows do not matter on either year: GP 312 minus 24 is +0.04 (2021) and -0.09 (2022); calibrated 24 minus 3 is +0.20 and +0.11, all inside the spread.
 4. Ordering: the group order is unchanged (ERA5 > calibrated cBottle > GP > tuned > original); inside groups 1 y falls from first to fourth, 6 y rises to first and the GP arms swap, all within seed spread (Spearman 0.93 over 11 arms). Every arm loses 1.65-2.14 h from 2021 to 2022 except tuned (-0.97) and original (-0.66).
+
+## Learned policies against the planner (2022, paired by launch)
+
+Measured. Per launch: the arm's mean over its 5 seeds minus the planner (MPC on forecast + readings), hours of 48; mean and 95 % bootstrap interval over the 384 launches (launches resampled, seeds kept together).
+
+| Arm | Learned minus planner, hours [95 % interval] |
+|---|---|
+| ERA5 limited | 1.05 [0.43, 1.69] |
+| ERA5 1 y | 1.17 [0.52, 1.84] |
+| ERA5 3 y | 1.37 [0.69, 2.07] |
+| ERA5 6 y | 1.41 [0.76, 2.08] |
+| ERA5 archive | 1.27 [0.62, 1.94] |
+| GP fitted 24 | 0.22 [-0.46, 0.85] |
+| GP fitted 312 | 0.13 [-0.51, 0.75] |
+| cBottle original | -3.63 [-4.52, -2.78] |
+| cBottle tuned | -0.59 [-1.28, 0.08] |
+| cBottle calibrated | 0.56 [-0.07, 1.21] |
+| cBottle calibrated, 24 windows | 0.68 [0.07, 1.30] |
 
 ## By month (2022, mean ± SD across seeds, hours of 48)
 
@@ -50,3 +72,5 @@ A gap is "more than the seed spread" when it exceeds the larger of the two arms'
 | cBottle calibrated | 11.61 ± 1.11 | 16.57 ± 0.87 | 16.64 ± 1.41 | 14.50 ± 0.34 | 11.54 ± 0.56 | 12.80 ± 0.83 | 5.23 ± 0.75 | 3.43 ± 0.10 | 4.29 ± 0.50 | 13.14 ± 0.93 | 16.18 ± 0.96 | 13.86 ± 1.08 |
 | cBottle calibrated, 24 windows | 11.50 ± 1.18 | 17.00 ± 1.06 | 15.13 ± 0.29 | 16.09 ± 0.29 | 12.54 ± 0.99 | 12.85 ± 0.68 | 5.72 ± 0.29 | 3.48 ± 0.24 | 4.13 ± 0.29 | 12.80 ± 0.95 | 15.87 ± 0.76 | 14.03 ± 0.90 |
 | Drift (no control) | 3.08 | 4.34 | 2.65 | 3.33 | 2.60 | 3.57 | 2.59 | 1.51 | 1.41 | 1.86 | 2.62 | 3.02 |
+| Forecast-search planner (MPC on forecast + readings, baseline) | 10.63 | 15.24 | 13.92 | 14.86 | 12.02 | 11.38 | 5.44 | 3.31 | 4.92 | 12.21 | 15.50 | 13.59 |
+| Forecast-search planner on the true wind (upper reference) | 16.96 | 25.64 | 30.04 | 28.35 | 18.32 | 17.40 | 9.24 | 5.09 | 7.02 | 20.87 | 25.49 | 22.72 |

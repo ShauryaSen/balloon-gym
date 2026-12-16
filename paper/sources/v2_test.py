@@ -7,6 +7,9 @@ by scripts/v2_score.sh. Drift is the --coast row, which never changes altitude. 
   ssh unicorn 'python3 - extract ~/balloongym-transfer/scores/v2' < v2_test.py > v2_test.json
   # locally (2021 numbers come from v2_validation.json, built by v2_validation.py):
   python3 v2_test.py report v2_test.json v2_validation.json      # writes v2_test.md and v2_test.png
+  # reference rows (the package's forecast-search planner, ledger "planner reference row"): per launch, on Unicorn
+  ssh unicorn 'python3 - reference /share/dean/sps252/balloongym-transfer/v2/scores' < v2_test.py > v2_test_reference.json
+  (report reads v2_test_reference.json beside this file when it exists)
 
 Hours = mean TWR50 over a policy's launches x 48. Mean and sample SD are across the five seeds.
 QBO phase (NOAA CPC 50 hPa index, ledger): 2022 easterly January-August, westerly from October; split Jan-Aug vs Sep-Dec.
@@ -53,6 +56,39 @@ def extract(root):
             m[1] += r["n_moves"]
             m[2] += 1
     json.dump(out, sys.stdout, indent=1)
+
+
+REFERENCE = [("mpc", "Forecast-search planner (MPC on forecast + readings, baseline)"),
+             ("mpc_truth", "Forecast-search planner on the true wind (upper reference)")]
+
+
+def reference(root):
+    """Per launch: ticks of the planner rows (ref2/, both splits), of ref2's coast check, and of each learned arm summed
+    over its five seeds (v2's 2022 rows), so the report can pair them by launch"""
+    root = Path(root)
+    out = {"test2022": {}, "valid2021": {}, "learned2022": {}}
+    for f in sorted((root / "ref2").glob("*-w*.jsonl")):
+        for line in f.open():
+            r = json.loads(line)
+            out[r["split"]].setdefault(r["controller"], {})[str(r["launch_seed"])] = [r["ticks"], r["n_moves"], r["month"]]
+    for f in sorted(root.glob("*.jsonl")):
+        for line in f.open():
+            r = json.loads(line)
+            if r["policy"] == "coast":
+                out["test2022"].setdefault("v2_drift", {})[str(r["launch_seed"])] = [r["ticks"], r["n_moves"], r["month"]]
+                continue
+            cell = out["learned2022"].setdefault(f.stem, {}).setdefault(str(r["launch_seed"]), [0, 0])
+            cell[0] += r["ticks"]
+            cell[1] += r["n_moves"]
+    json.dump(out, sys.stdout)
+
+
+def boot(values, n_boot=2000, seed=0):
+    """balloongym.summary's mean and 95 % bootstrap interval over launches"""
+    import numpy as np
+    x = np.sort(np.asarray(values, float))
+    b = np.random.default_rng(seed).choice(x, (n_boot, len(x))).mean(axis=1)
+    return float(x.mean()), float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))
 
 
 def stats(values):
@@ -120,9 +156,40 @@ def report(test_file, valid_file):
         t2.append(f"| {label} | " + " | ".join(f"{m:.2f} ± {s:.2f}" for m, s in per_month) + " |")
     d22, de, dl = hours(drift["months"]), hours(drift["months"], lambda m: m in EARLY), hours(drift["months"], lambda m: m not in EARLY)
     t1.append(f"| Drift (no control, baseline) | n/a | not run | n/a | n/a | one controller | {d22:.2f} | {de:.2f} | {dl:.2f} | {dl - de:+.2f} |")
-    t1.append("| Forecast-search planner (baseline) | n/a | not run | n/a | n/a | not run | n/a | n/a | n/a | n/a |")
     t2.append("| Drift (no control) | " + " | ".join(f"{48 * drift['months'][k][0] / drift['months'][k][1]:.2f}" for k in month_keys) + " |")
     summary["drift"] = {"test2022": d22, "jan_aug": de, "sep_dec": dl}
+    ref_file, ref_lines, refs = here / "v2_test_reference.json", [], {}
+    if ref_file.exists():
+        ref = json.loads(ref_file.read_text())
+        coast = ref["test2022"]["coast"]
+        assert coast == ref["test2022"]["v2_drift"], "ref2's coast differs from v2's drift launch by launch"
+        assert round(48 * sum(v[0] for v in coast.values()) / sum(v[1] for v in coast.values()), 2) == round(d22, 2)
+        ci = lambda m, lo, hi: f"{m:.2f} [{lo:.2f}, {hi:.2f}]"
+        for name, label in REFERENCE:
+            r22, r21 = ref["test2022"][name], ref["valid2021"][name]
+            assert len(r22) == 384 and len(r21) == 128, name
+            h = lambda rows, keep=lambda m: True: [48 * t / n for t, n, m in rows.values() if keep(m)]
+            a21, a22 = boot(h(r21)), boot(h(r22))
+            e, l = boot(h(r22, lambda m: m in EARLY)), boot(h(r22, lambda m: m not in EARLY))
+            refs[name] = {"label": label, "valid2021": a21, "test2022": a22, "jan_aug": e, "sep_dec": l}
+            t1.append(f"| {label} | n/a | one controller | {ci(*a21)} | n/a | one controller | {ci(*a22)} | {ci(*e)} | {ci(*l)} | {l[0] - e[0]:+.2f} |")
+            t2.append(f"| {label} | " + " | ".join(f"{48 * sum(v[0] for v in r22.values() if v[2] == int(k)) / sum(v[1] for v in r22.values() if v[2] == int(k)):.2f}"
+                                                  for k in month_keys) + " |")
+        mpc = ref["test2022"]["mpc"]
+        ref_lines = ["## Learned policies against the planner (2022, paired by launch)", "",
+                     "Measured. Per launch: the arm's mean over its 5 seeds minus the planner (MPC on forecast + readings), hours of 48;"
+                     " mean and 95 % bootstrap interval over the 384 launches (launches resampled, seeds kept together).", "",
+                     "| Arm | Learned minus planner, hours [95 % interval] |", "|---|---|"]
+        for arm, label, _ in ARMS:
+            rows = ref["learned2022"][arm]
+            assert len(rows) == 384 and all(n == 5 * 960 for _, n in rows.values()), arm
+            d = [48 * (rows[s][0] / rows[s][1] - mpc[s][0] / mpc[s][1]) for s in mpc]
+            refs.setdefault("paired", {})[arm] = boot(d)
+            ref_lines.append(f"| {label} | {ci(*boot(d))} |")
+        ref_lines.append("")
+        summary["reference"] = refs
+    else:
+        t1.append("| Forecast-search planner (baseline) | n/a | not run | n/a | n/a | not run | n/a | n/a | n/a | n/a |")
     (here / "v2_test_summary.json").write_text(json.dumps(summary, indent=1) + "\n")
 
     lines = ["# v2 station keeping: 2022 test hours",
@@ -134,7 +201,10 @@ def report(test_file, valid_file):
              "selected as the best of ~63 evaluations, so it is biased upward. Mean and sample SD across 5 seeds. QBO split:",
              "Jan-Aug 2022 (easterly, 256 launches) vs Sep-Dec (128). Historical weather (ERA5), not real flight. Built by",
              "`v2_test.py` from `v2_test.json` (per policy and month: ticks within 50 km, steps, launches).",
-             "", *t1, "", *VERDICT, "",
+             "Reference rows: the package's built-in station-keeping MPC (12 h horizon, replanning every 72 min, default settings,",
+             "untuned), scored once per split by `bg.evaluate` on the same launches; cells are the mean over launches with a 95 %",
+             "bootstrap interval over launches in brackets (one controller, no seeds). Per launch in `v2_test_reference.json`.",
+             "", *t1, "", *VERDICT, "", *ref_lines,
              "## By month (2022, mean ± SD across seeds, hours of 48)", "", *t2, ""]
     (here / "v2_test.md").write_text("\n".join(lines))
 
@@ -149,6 +219,14 @@ def report(test_file, valid_file):
         ax.hlines(stats(s["test2022"])[0], i + 0.0, i + 0.26, color=c22, lw=2)
     ax.axhline(d22, color="#444444", lw=1, ls="--", zorder=1)
     ax.text(len(ARMS) - 0.5, d22 + 0.15, f"drift, 2022: {d22:.2f} h", ha="right", va="bottom", fontsize=8, color="#444444")
+    for (name, short), colour in zip((("mpc", "planner on forecast + readings"), ("mpc_truth", "planner on the true wind")), ("#b35900", "#7a3db8")):
+        if name in refs:
+            m, lo, hi = refs[name]["test2022"]
+            ax.axhspan(lo, hi, color=colour, alpha=0.08, lw=0, zorder=0)
+            ax.axhline(m, color=colour, lw=1, ls="--", zorder=1)
+            left = name == "mpc"  # its line crosses the last arms' dots; the left end below it is empty
+            ax.text(-0.5 if left else len(ARMS) - 0.5, m - 0.15 if left else m + 0.15, f"{short}, 2022: {m:.2f} h",
+                    ha="left" if left else "right", va="top" if left else "bottom", fontsize=8, color=colour)
     ax.axvline(len(REAL) - 0.5, color="#d0d0d0", lw=0.8)
     ax.text(len(REAL) / 2 - 0.5, 1.0, "real historical weather (ERA5)", transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=8)
     ax.text(len(REAL) + len(GENERATED) / 2 - 0.5, 1.0, "generated weather", transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=8)
@@ -164,4 +242,4 @@ def report(test_file, valid_file):
 
 
 if __name__ == "__main__":
-    {"extract": lambda: extract(sys.argv[2]), "report": lambda: report(*sys.argv[2:4])}[sys.argv[1]]()
+    {"extract": lambda: extract(sys.argv[2]), "reference": lambda: reference(sys.argv[2]), "report": lambda: report(*sys.argv[2:4])}[sys.argv[1]]()

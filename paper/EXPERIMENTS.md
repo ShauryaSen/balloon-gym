@@ -266,3 +266,56 @@ Opens 2022 for the eleven v2 arms under the reading rule above, with the author'
 - **GPU-hours (measured, sacct, all attempts): 6.2 of 8.** Completed training 4.9 (four jobs of 58–67 min).
   Preempted or cancelled attempts 1.3: 7 preemptions on portal-compute-02/04, elor-compute-02 and bhattacharjee-compute-02,
   plus the cancelled 30387_4 and 30720. CPU jobs (draw timing 30574, validation) are not counted.
+
+## Matched forecast error: generated winds against BLE · matched2 (pre-registered Dec 16, before any matched1 or matched2 2022 score was read)
+
+Question: under the matched design (`v2/MATCHED.md`), does a station-keeping controller trained on our generator's
+winds do better on real 2022 weather than one trained on BLE's? Adds three arms to matched1's two. Fixed now; nothing
+is tuned, and nothing is retrained or rescored after 2022 is read.
+
+- **Arms (5 seeds each, 1–5).** Existing, unchanged: `ble_matched`, `era5_matched` (snapshot `matched1`, runs listed
+  in its `runs/`). New: `cbottle_calibrated_matched` (v2 set `cbottle_calibrated`: tuned cBottle with calibrated level
+  noise, 2019-01-16, 04-16, 07-16), `cbottle_original_matched` (v2 set `original`, same dates),
+  `gp_fitted_matched` (first three files of v2 set `gp_fitted_24`, draws 0000–0002).
+- **Patch rule.** 324 patches per arm, 108 per window, cut by `transfer_local.era5_patches` with patch seed 0 exactly
+  as `era5_matched`: the same window index, first frame (start offset in the window) and patch centre for every patch
+  index, so a new arm differs from `era5_matched` only in whose wind fills the patch. Window k of each new arm takes the
+  place of ERA5 2019-01/04/07 (k = 0, 1, 2), the order `era5_truth` sorts them in. Checked before training: all three
+  sets have ERA5's grid (41 frames at 6 h, the same 18 altitudes, 1° global over ±30°). The build re-cuts ERA5 with
+  the same code and must reproduce matched1's ERA5 truth and error hash (`c5ff67d0…`) exactly.
+- **Equal to matched1.** The stored forecast error `e` (error seed 0, σ 3.2 m/s, same draw per patch index), 21 × 21
+  nodes over ±500 km, 18 levels, 6 h frames, 48 h, release at patch centre, box-edge truncation in training only,
+  setup C QR-DQN, 312,500 vector steps (40M transitions), validation every 5,000 steps on the 128 ERA5 2021 launches,
+  code byte-identical to the `matched1` snapshot (JAX 0.10.2). Differs only in where it runs: preemptible
+  `gpu`/`default_partition` (and `dean` when idle), RTX 6000 Ada, a requeued attempt starts afresh in its own folder.
+- **Checkpoint rule (as matched1).** `params_best.npz`: the checkpoint with the best 2021 validation TWR50 on the 128
+  launches. Scored on 2022 with matched1's command (`transfer_eval.py`, `records/era5_test_coarse/manifest.json`,
+  384 launches, σ 3.2, `--coast`), only the policy list changed.
+- **Reading (fixed now).** Score: hours within 50 km of 48 (TWR50 × 48), 2022, mean of 5 seeds. An arm "beats" another
+  only if the difference of 5-seed means exceeds the larger of the two arms' sample SDs; otherwise "comparable". The
+  comparison of interest is `cbottle_calibrated_matched` vs `ble_matched`. `era5_matched` is the reference (the test
+  weather is ERA5), not a competitor. 2021 validation is shown for every arm and does not enter the verdict. Build
+  checks for all five sources are reported beside the scores (mean speed, level-to-level difference, 6 h change,
+  coast box-exit fraction, training box exits), because exits differ between arms (MATCHED.md).
+- **Order.** Build, smoke, train 15 runs, read 2021; then score the three new arms once and read all five arms' 2022
+  scores together. matched1's `scores/matched.jsonl` is not opened before then.
+- **Budget.** 22 GPU-hours (expected about 16: 15 runs at about 1.1 h). Snapshot `~/balloongym-transfer/matched2`;
+  data, runs and scores under `/share/dean/sps252/balloongym-transfer/matched2/`, symlinked.
+
+## v2 station keeping · forecast-search planner reference row (written 03:20 ET Dec 16, before any planner or ref2 number on 2022 was computed)
+
+Adds the non-learned reference row to [v2_test](sources/v2_test.md). Each controller is scored once per split; nothing is tuned.
+
+- **Controllers (package built-ins, defaults unchanged).** `bg.evaluate(bg.task("station_keeping"), wind, NAME, seeds)` flown by `fleet.fly`:
+  (a) `mpc`: the reference MPC (Pasetsky et al.'s setup) planning on the 24-h-earlier persistence forecast corrected by the in-flight readings with the measured kernel (`KernelBelief`, kind "measured", sigma = `FORECAST_SIGMA_MS` 3.2, one reading in six = every 18 min, reading noise 0.5 m/s, defaults); (b) `mpc_truth`: the same planner on the true wind (upper reference); (c) `coast`: never changes altitude, flown through the same `fleet.fly` path, as the evaluation check.
+- **Settings (all `make_task` defaults).** 3-min steps, 960 moves (48 h), 18 levels from the record, climb cap 1.1 km per 3 h, 50 km radius. Planner `PlannerConfig(horizon=240 moves = 12 h, cost summed, candidates 100, optimizer normalised, iterations 100, step 1.0, tolerance 1e-7, replan_every 24 = 72 min)`. Launches, stations and start times are `draw_mission` / `records.start_hours` of each seed, the same as the learned arms'.
+- **Launches.** test2022: `records/era5_test_coarse` (the 384 launches of `transfer_eval.py`'s manifest). valid2021: `records/era5_val`, seeds 200,000-200,127 split over the 12 windows (`splits.VALID`, identical to `transfer_train.py`'s validation panel).
+- **Code.** Frozen copy of the local `v2/balloongym` (identical to the working tree at `ed903fd` plus uncommitted edits, checked with `diff -rq`) in `~/balloongym-transfer/ref2`, with `scripts/score_planner.py` (sha256 `3b6480e3…`) and `scripts/run_cpu.sh` (`1eccd0b6…`); `ref2/SHA256SUMS` hash `551a9975…`. No package change.
+- **Commands.** `cd ~/balloongym-transfer/ref2 && sbatch --array=0-11 scripts/run_cpu.sh SPLIT RECORDS CONTROLLER` for (test2022, coast) first, then (test2022, mpc), (test2022, mpc_truth), (valid2021, mpc), (valid2021, mpc_truth), (valid2021, coast). CPU only (`default_partition`, 4 CPUs, JAX on CPU). Rows: `/share/dean/sps252/balloongym-transfer/v2/scores/ref2/SPLIT-CONTROLLER-wNN.jsonl`.
+- **Gate.** The 2022 `coast` rows must equal v2's drift rows (`scores/v2/limited.jsonl`, policy `coast`) launch by launch, 2.72 h to 3 decimals; otherwise stop, no planner number is reported.
+- **Pilots (2021 only, window 2021-01).** GPU job 90815 (A6000): coast 2 launches 13 s; MPC did not finish 2 launches in 20 min, cancelled (~0.35 GPU-hours). CPU job 91609: MPC 1 launch 17 s. Hence CPU.
+- **Reporting.** Hours of 48 = mean TWR50 x 48 over launches, 95 % bootstrap interval over launches (`bg.summary`, 2000 resamples, seed 0). One controller, so no seed spread.
+- **Jobs (all CPU, `default_partition`).** coast 2022 91723 (array 0-11, first, alone); mpc 2022 91784, mpc_truth 2022 91785, valid2021 mpc / mpc_truth / coast 91786 / 91787 / 91788. 91784_0 (January 2022) was preempted after 76 s with no row written (empty `.tmp`, deleted) and rerun once as 92329 (11.7 min); nothing else rerun. **GPU-hours: 0.35** (pilot 90815 only). **CPU: about 18 CPU-hours** (4.5 job-hours x 4 CPUs; MPC 6-11 min per window of 32 launches). Row hashes `scores/ref2/SHA256SUMS` (`bc1319ae…`).
+- **Gate (measured): passed.** ref2's 2022 coast equals v2's drift on all 384 launches (same ticks, same start hours): 2.716 h both, 2.72 in the table.
+- **Result (measured, hours within 50 km of 48, mean over launches [95 % bootstrap interval over launches]).** 2022 (384): planner on forecast + readings 11.08 [10.04, 12.24]; planner on the true wind 18.93 [17.44, 20.53]. 2021 validation (128): 12.47 [10.59, 14.41] and 20.59 [18.03, 23.18]; coast on 2021 3.49 (not added to the table). Learned arm (mean of 5 seeds per launch) minus planner, 2022, paired by launch: every ERA5 arm ahead, +1.05 (limited) to +1.41 (6 y), all intervals above 0; GP fitted 24 +0.22 and 312 +0.13, calibrated cBottle +0.56, tuned -0.59, intervals spanning 0; calibrated 24 windows +0.68 [0.07, 1.30]; original -3.63 [-4.52, -2.78]. Rows, months and pairing in [v2_test](sources/v2_test.md) (`v2_test_reference.json` sha256 `7b0cc1a8…`, extracted by `v2_test.py reference`), lines in `v2_test.png`.
+- **Caveats (defaults, not changed).** The MPC's belief conditions on every thinned reading of the flight, the policies' observation on the latest 48 (14.4 h). `KernelBelief.frame_hours` defaults to 1 h while these records are 6-hourly, so its correction window spans 15 frames (84 h) instead of 14 h; the Matérn time kernel (10.8 h) makes the extra frames' correction small (assumed, not measured). The 2021 learned headline is a training-curve last-quarter mean, the planner's 2021 value a single score on the same 128 launches.
