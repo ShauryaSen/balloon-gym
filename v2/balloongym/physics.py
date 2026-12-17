@@ -34,7 +34,13 @@ What differs from BLE, all deliberate or unavoidable:
   per episode); height from pressure through it, so altitude_km is that atmosphere's
 - the sun: declination and hour angle (Cooper's formula) in place of NOAA's full algorithm, from `day_of_year` at
   the record's hour 0 (records start at 00 UTC) and the record's hours; top-of-atmosphere flux 1,366 W/m^2 with
-  the orbit's 3.3% swing. Within a fraction of a degree of NOAA's elevation (assumed, not measured)
+  the orbit's 3.3% swing. No equation of time and no refraction: up to 2.7 degrees from BLE's elevation, sunrise and
+  sunset up to about 15 min off (measured, paper/benchmark/physics.md); the largest source of difference from BLE
+- the power layer's sunrise is computed from that sun each step (BLE searches for it once, at 3 min resolution, and
+  adds a day at a time)
+- BLE takes the ambient temperature for buoyancy and convection from the pressure one substep earlier; here from the
+  current pressure
+- float32 by default (BLE is float64): the battery drifts by a few Wh over 48 h
 - upwelling infrared fixed at BLE's default, 250 W/m^2
 - the wind is read every substep (BLE holds the step's first wind); the balloon is held inside the record's
   latitudes, as the kinematic simulator holds it
@@ -100,15 +106,16 @@ _T, _P = _bases()
 _PR_POWER = (jnp.array([1.0, 1.05, 1.2, 1.25, 1.35]), jnp.array([100.0, 100.0, 300.0, 400.0, 400.0]))
 _EFF_PR = jnp.linspace(1.05, 1.35, 13)
 _EFF_W = jnp.linspace(100.0, 400.0, 4)
-_EFF = jnp.array([
-    [0.40, 0.40, 0.30, 0.20, 0.20, 0, 0, 0, 0, 0, 0, 0, 0],
-    [0.40, 0.30, 0.30, 0.30, 0.25, 0.23, 0.20, 0.15, 0.12, 0.10, 0, 0, 0],
-    [0, 0.30, 0.25, 0.25, 0.25, 0.20, 0.20, 0.20, 0.20, 0.15, 0.13, 0.12, 0.11],
-    [0, 0.23, 0.23, 0.23, 0.23, 0.23, 0.20, 0.20, 0.20, 0.18, 0.16, 0.15, 0.13],
-])
+# BLE's 52 efficiencies (acs.py) as BLE's scipy.interpolate.interp2d actually reads them: ratio-major, four powers per
+# pressure ratio (reshape(13, 4)), not the four rows of thirteen its layout suggests. Measured against BLE's
+# acs.get_fan_efficiency on its grid (paper/benchmark/physics.md); BLE's balloon, and every BLE agent, pumps with this
+_EFF = jnp.array([0.4, 0.4, 0.3, 0.2, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0.4, 0.3, 0.3, 0.30, 0.25, 0.23, 0.20, 0.15, 0.12, 0.10, 0, 0, 0,
+                  0, 0.3, 0.25, 0.25, 0.25, 0.20, 0.20, 0.20, 0.2, 0.15, 0.13, 0.12, 0.11, 0, 0.23, 0.23, 0.23, 0.23, 0.23, 0.20,
+                  0.20, 0.20, 0.18, 0.16, 0.15, 0.13]).reshape(13, 4).T
 
 # safety layers
 SOC_MIN, SOC_RESTART = 0.025, 0.05
+SUNRISE_HYSTERESIS_H = 0.5  # the power layer's night lasts until 30 min after sunrise
 SP_LOW_CRITICAL, SP_LOW, SP_BUFFER_TOP = 150.0, 250.0, 300.0
 SP_HIGH_CRITICAL, SP_HIGH, SP_HIGH_BOTTOM = SP_MAX - 150.0, SP_MAX - 250.0, SP_MAX - 300.0
 MIN_ALTITUDE_M, ALT_BUFFER_M = 50_000 * 0.3048, 500 * 0.3048
@@ -252,7 +259,8 @@ def start(altitude_km: jax.Array, lat: jax.Array, lon: jax.Array, hours: jax.Arr
     at its thermal balance (bisection on dT/dt), battery at 95%"""
     global CEILING_PA
     if CEILING_PA is None:
-        CEILING_PA = ceiling_pa()
+        with jax.ensure_compile_time_eval():  # a constant: computed eagerly even when first called inside jit or vmap
+            CEILING_PA = ceiling_pa()
     p = jnp.maximum(pressure_at_height(altitude_km * 1000.0), CEILING_PA * 1.03)
     ambient = temperature_at_height(height_at_pressure(p))
     n_air = jnp.maximum((p * M_AIR * V0 / (R * ambient) - M_ENVELOPE - M_PAYLOAD - M_HE * N_HE) / M_AIR, 0.0)
@@ -277,9 +285,11 @@ def start(altitude_km: jax.Array, lat: jax.Array, lon: jax.Array, hours: jax.Arr
 def safety(ph: Physics, action: jax.Array, lat, lon, hours, day_of_year: float) -> tuple[jax.Array, Physics]:
     """BLE's power, envelope and altitude layers, in that order, each overriding the one before"""
     elevation, _, to_rise = sun(lat, lon, hours, day_of_year)
-    night = elevation <= MIN_SOLAR_EL
+    just_risen = to_rise > 24.0 - SUNRISE_HYSTERESIS_H  # within 30 min after sunrise: still night to the power layer
+    night = (elevation <= MIN_SOLAR_EL) | just_risen
+    to_restart = jnp.where(just_risen, to_rise - 24.0, to_rise) + SUNRISE_HYSTERESIS_H
     soc = ph.battery_wh / BATTERY_WH
-    would_last = (ph.battery_wh - NIGHT_LOAD_W * to_rise) / BATTERY_WH >= SOC_MIN
+    would_last = (ph.battery_wh - NIGHT_LOAD_W * to_restart) / BATTERY_WH >= SOC_MIN
     paused = jnp.where(night, ph.paused | ~would_last, ph.paused & (soc < SOC_RESTART))
     action = jnp.where(paused & (action == DOWN), STAY, action)
 
@@ -355,18 +365,20 @@ def act(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: 
     return b, ph
 
 
-DEADBAND_KM = 0.05
+DEADBAND_KM = (0.005, 0.05)  # the tracker's dead band: half the climb asked, between 5 m and 50 m
 
 
 def climb(truth: WindField, b: State, ph: Physics, climb_km: jax.Array, step_hours: float, day_of_year: float) -> tuple[State, Physics]:
-    """One step asked as a climb in km: vent while more than 50 m below the target, pump while more than 50 m above,
-    the safety layers each substep"""
+    """One step asked as a climb in km: vent while below the target by more than the dead band, pump while above it,
+    the safety layers each substep. The dead band is half the climb (5 to 50 m), so a station-keeping step's few
+    metres are flown too, not held as close enough"""
     target = b.altitude_km + climb_km
+    band = jnp.clip(0.5 * jnp.abs(climb_km), *DEADBAND_KM)
     n = max(1, round(step_hours * 3600.0 / STRIDE_S))
 
     def one(carry, _):
         s, p = carry
-        want = jnp.where(s.altitude_km < target - DEADBAND_KM, UP, jnp.where(s.altitude_km > target + DEADBAND_KM, DOWN, STAY))
+        want = jnp.where(s.altitude_km < target - band, UP, jnp.where(s.altitude_km > target + band, DOWN, STAY))
         want, p = safety(p, want, s.lat, s.lon, s.hours, day_of_year)
         return substep(truth, s, p, want, day_of_year), None
 

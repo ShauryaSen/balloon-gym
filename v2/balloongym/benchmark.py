@@ -12,6 +12,7 @@ slots seen.
 
 A policy is a function of one observation that JAX can trace (jax.numpy, no Python branching on values):
     station keeping           obs (112,) -> 0 up, 1 stay, 2 down (UP, STAY, DOWN); env.station_features names obs
+                              with physics="ble", obs (115,): physics.FEATURES appended; BLE's actions (UP vents)
     area coverage, targeted   obs (balloons, features) -> a climb per balloon in [-1, 1] of the 1.1 km per 3 h rate
     observation               (missions.make_env describes obs)
 It is flown on the paper's flight: station keeping's is qrdqn.evaluate's (3 min steps, the measured-kernel belief at
@@ -59,7 +60,7 @@ import numpy as np
 
 from balloongym import missions, physics, splits
 from balloongym.cooperation import fleet_mpc, ppo_controller
-from balloongym.env import MEASURED_KERNEL, TEST_SEEDS, StationEnv, draw_mission_for, missions_for
+from balloongym.env import MEASURED_KERNEL, TEST_SEEDS, StationEnv, _after_move, draw_mission_for, missions_for
 from balloongym.sim import fleet, qrdqn, rl, station_env
 from balloongym.sim.belief import GPBelief, KernelBelief, MeasuredKernel, Truth, forecast
 from balloongym.sim.cells import keys
@@ -166,10 +167,36 @@ def fly_station(policy, config: station_env.EnvConfig, truth, forecast, m) -> ja
     return jax.jit(jax.vmap(one))(m.start, m.station_lat, m.station_lon)
 
 
+def fly_station_ble(policy, env: StationEnv, truth, forecast, m) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """fly_station with BLE's balloon (balloongym.physics), StationEnv's step: (TWR50, failed, lowest battery Wh) per
+    launch. The policy sees the observation with physics.FEATURES appended. A balloon that fails flies on to the end of
+    the episode, drifting at its last height, so every launch is scored over the same steps"""
+    config, day, hours = env.config, env.task.day_of_year, env.task.balloon.step_hours
+
+    def one(start, slat, slon):
+        ph = physics.start(start.altitude_km, start.lat, start.lon, start.hours, day)
+        s = station_env.reset(config, start._replace(altitude_km=physics.height_at_pressure(ph.pressure) / 1000.0), slat, slon)
+
+        def stepper(carry, _):
+            s, ph, obs, low = carry
+            action = jnp.asarray(policy(obs)).reshape(())
+            b, ph = physics.act(truth, s.balloon, ph, action, hours, day)
+            s = _after_move(config, truth, forecast, s, b, action)
+            inside = distance_km(s.balloon.lat, s.balloon.lon, slat, slon) < config.radius_km
+            return (s, ph, env._observe(forecast, s, ph), jnp.minimum(low, ph.battery_wh)), inside
+
+        (_, ph, _, low), inside = jax.lax.scan(stepper, (s, ph, env._observe(forecast, s, ph), ph.battery_wh), None, length=config.n_moves)
+        return jnp.mean(inside), ph.status != physics.OK, low
+
+    return jax.jit(jax.vmap(one))(m.start, m.station_lat, m.station_lon)
+
+
 def _evaluate_policy(task: Task, wind: Wind, policy, seeds) -> dict[str, np.ndarray]:
-    if task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic":
-        raise ValueError("a policy function flies station keeping with one kinematic balloon, or a fleet task (balloongym.task); "
+    if task.name != "station_keeping" or task.n_balloons != 1:
+        raise ValueError("a policy function flies station keeping with one balloon, or a fleet task (balloongym.task); "
                          "use the Gymnasium environment for the others")
+    if task.physics == "ble":
+        return _evaluate_policy_ble(task, wind, policy, seeds)
     env = StationEnv.build(task, wind)
     m = missions_for(task, wind, seeds)
     began = time.perf_counter()
@@ -177,6 +204,18 @@ def _evaluate_policy(task: Task, wind: Wind, policy, seeds) -> dict[str, np.ndar
     twr = np.rint(np.asarray(fly_station(policy, env.config, wind.truth, wind.earlier, m), float) * n) / n  # steps inside / steps, exactly
     seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
     return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds}
+
+
+def _evaluate_policy_ble(task: Task, wind: Wind, policy, seeds) -> dict[str, np.ndarray]:
+    env = StationEnv.build(task, wind)
+    m = missions_for(task, wind, seeds)
+    began = time.perf_counter()
+    n = env.config.n_moves
+    twr, failed, low = (np.asarray(x, float) for x in fly_station_ble(policy, env, wind.truth, wind.earlier, m))
+    twr = np.rint(twr * n) / n
+    seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
+    return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds,
+            "failed": failed, "battery_min_wh": low}
 
 
 def _evaluate_qrdqn(task: Task, wind: Wind, params, seeds, c: qrdqn.QRConfig) -> dict[str, np.ndarray]:

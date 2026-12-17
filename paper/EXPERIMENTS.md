@@ -336,3 +336,332 @@ Adds the non-learned reference row to [v2_test](sources/v2_test.md). Each contro
   0.20). Not wind realism alone: training box exits per episode end differ (BLE 0.17, random wind 0.26, ERA5 0.34,
   calibrated 0.48, original 0.62). Per seed and build checks: [matched](sources/matched.md), `matched.png`, built by
   `sources/matched.py` from `sources/matched.json`. Nothing retrained or rescored.
+
+## Speed and usability: BLE as shipped against BalloonGym · speed1 (plan written Dec 16, before any job was submitted)
+
+Question: how fast does Google's BLE (commit `72082fe`, installed as shipped) run against BalloonGym v2 on the same
+cluster hardware, and what does each take to install and use? Timing only. No new score on 2022 is computed or read;
+the 2022 test appears only as the wall time of an existing scoring job.
+
+- **BLE install.** Fresh Python 3.9 venv by uv under `/share/dean/sps252/balloongym-transfer/speed1/`, BLE source at
+  `72082fe`, pinned `requirements.txt` tried first. Every relaxed pin is recorded; BLE's source is not modified. Stop
+  after about 2 h of install effort if it cannot be made to run.
+- **BLE speed (one CPU core, thread env vars 1, default generative wind, default env).** Reset time (median of 20);
+  steps/s with `random`, `station_seeker`, `perciatelli44` (median over ≥ 5 episodes of 960 steps); `small_eval`
+  suite (100 seeds) wall time and TWR50 for station_seeker and perciatelli44 (sanity check against 31.78 ± 0.60 %
+  on 10,000 seeds, Pasetsky et al.); cProfile of one episode. Training: `train.py --agent=quantile` (shipped gin),
+  one GPU, transitions/s over ≥ 10 min after warm-up, not trained to completion.
+- **BalloonGym speed (station keeping, ERA5 2021 validation record, the `/share` venv).** Gymnasium env, random
+  actions, one CPU core; `StationEnv` vmapped on one GPU at 128, 1,024, 4,096, 16,384 balloons, compile time apart.
+  Setup C training throughput and 40M wall time from existing v2/matched2 logs and sacct; 384-launch scoring wall
+  time from existing v2 scoring jobs (34271–34282). Nothing retrained.
+- **Usability.** Fresh-install time and command count; user lines for one episode with a custom controller and for a
+  different wind source; tasks shipped; multi-balloon API.
+- **Budget.** ≤ 3 GPU-hours, ≤ 12 CPU-core-hours, lab cluster only. Outputs `paper/benchmark/` (speed.md, speed.py,
+  speed.json, speed.png); scripts and logs `/share/dean/sps252/balloongym-transfer/speed1/`.
+- **Results (measured, added after the runs; dean-compute-02: Xeon Gold 6448Y, RTX 6000 Ada).** Full tables, fairness
+  notes, profile and commands: [benchmark/speed](benchmark/speed.md), figure `speed.png`, built by `speed.py` from
+  `speed.json`.
+  - BLE install: the pinned file fails three ways (uv: `gin==0.1.6` sdist; pip: `gym==0.21.0` build; `jaxlib==0.3.0`
+    gone from PyPI). Works with pip 23.0.1, `setuptools<66`, `wheel<0.40` and Google's jaxlib archive, no pin changed
+    (job 146493, 8 min 41 s, CPU). GPU: jaxlib 0.3.0+cuda11 with NVIDIA's pip CUDA 11 libraries (147355). `train.py`
+    fails with the pins as shipped (tfp 0.16 needs TF ≥ 2.8; 147617); runs with `tensorflow-probability==0.15.0`.
+    README route (PyPI 1.0.1) installs but `eval` fails on matplotlib (146724). BLE source never modified.
+  - One core: BLE 68 env steps/s (random; 49 with station_seeker, 65 with perciatelli44, env + agent), reset 70 ms
+    (147559). BalloonGym 2,632 steps/s through Gymnasium, 373,345 jitted (146442). One GPU (146448): 0.34M / 2.8M /
+    11.0M / 57.8M steps/s at 128 / 1,024 / 4,096 / 16,384 balloons, compile 8–10 s.
+  - BLE `small_eval`, one core: perciatelli44 24:55, TWR50 30.32 % (s.e. 3.07) against 31.78 % published (cited);
+    station_seeker 32:52, 25.67 % (147337, 147335). Profile: 59 % of `env.step` is the observation (GP wind 29 %,
+    sunrise/solar 20 %), 22 % balloon physics, 15 % ground-truth wind.
+  - Training: BLE quantile 23.2 transitions/s on 1 GPU + 4 busy cores (148011, 30 min) → 40M would take 19.9 days
+    (extrapolated). Setup C 11,146 transitions/s, 59.8 min median to 40M (matched2, 15 runs, RTX 6000 Ada).
+  - Scoring 384 launches: existing v2 jobs 34271–34282, 6 controllers × 384 in 1:52–2:20 on 3 cores. Timing only;
+    no 2022 score read, except that a `head` of `score-34271.log` displayed its first lines (existing v2 numbers,
+    already in this ledger). Nothing depends on them.
+  - Usability: 5 vs 14 lines for a custom controller, 5 vs 11 for a custom wind (both versions run), 3 vs 1 tasks,
+    multi-balloon API yes vs no; install 3 vs 8 commands.
+  - **Compute: 0.67 GPU-hours and 6.4 allocated CPU-core-hours** (sacct, all jobs since 20:00 Dec 16, incl. failed ones),
+    within 3 and 12. Logs and outputs `/share/dean/sps252/balloongym-transfer/speed1/`.
+
+## BLE's balloon physics in BalloonGym: faithfulness, speed, transfer · physics1 (plan written Dec 16 ~23:30 ET, before any physics1 job was submitted; 2021 only, never 2022)
+
+Question: does `make_task(..., physics="ble")` (v2/balloongym/physics.py, a JAX re-implementation of BLE's balloon) match
+BLE's own balloon, what does it cost in speed, and do policies trained on the kinematic balloon still work on it?
+
+- **Package fixes first (local, CPU).** `evaluate` with a policy function on physics="ble" (raised ValueError);
+  `physics.start` crashing on its first call inside jit/vmap (lazy ceiling constant); the collaborator's tracker
+  dead-band patch from origin/benchmark-plan applied as a patch (no merge). Kinematic path unchanged: golden test.
+- **Faithfulness (BLE venv, 1 core, source unmodified).** BLE's `balloon.Balloon` driven directly by `simulate_step`
+  in zero wind, atmosphere pinned to the midpoint of BLE's two lapse-rate profiles (BalloonGym's) via the Atmosphere
+  object's attributes, upwelling IR pinned to 250 W/m² (BalloonGym's; BLE samples it). 3 launches (Jul 5°N 30°E
+  9,000 Pa 00 UTC; Jan 8°S 100°E 7,000 Pa 12 UTC; Apr 0° 110°W 11,000 Pa 06 UTC) × 7 action sequences (all STAY, UP,
+  DOWN; 2 h blocks DOWN/STAY/UP; 3 uniform random) × 960 steps. Same in physics.py from BLE's launch pressure, date,
+  position. Per variable: max and RMS difference, absolute and % of BLE's range; traces. Stop after ~3 h if agreement
+  is poor and unexplained.
+- **Speed (dean-compute-02 if free).** Random actions, `StationEnv` jitted, one 960-step episode per scan, both balloon
+  models in one job: one CPU core; one GPU at 128/1,024/4,096/16,384 balloons. Training throughput: setup C's learner
+  (`qrdqn.make`, unchanged) with the BLE balloon as its environment, 10 min on real ERA5 training records
+  (2019 `era5_train`), throughput only, not trained to completion.
+- **Transfer (2021 validation only).** v2 ERA5 `limited` arm, seeds 1–5 (s1-4955, s2-5041-r1, s3-9873-r1, s4-11545,
+  s5-15667), `params_best.npz`, and drift, on the 128 launches of `records/era5_val` (12 windows of 2021) under the
+  kinematic and the BLE balloon (3 physics features dropped for the policies; BLE's actions, UP vents, DOWN pumps;
+  sun from each window's start date). Hours of 48 within 50 km, mean ± SD over seeds, bootstrap over launches,
+  failures, battery minimum. Check: kinematic scores reproduce each run's `best_twr50`.
+- **Budget.** ≤ 4 GPU-hours, ≤ 40 CPU-core-hours, lab cluster only. Outputs `paper/benchmark/physics.{md,json,py}`,
+  `physics_*.png`; scripts, logs, raw outputs `/share/dean/sps252/balloongym-transfer/physics1/`.
+- **Results (measured, added Dec 17 after the runs).** Full tables and every difference from BLE:
+  [benchmark/physics](benchmark/physics.md), `physics_traces_*.png`, from `physics.json` built by `physics.py`.
+  - Faithfulness (BLE job 151591): as written, physics.py was far off (altitude 1.6 km RMS, median of 21 runs): its
+    pump-efficiency table was the 4 × 13 reading of BLE's list, but BLE's scipy `interp2d` reads it 13 × 4 (pumping
+    ~10× too fast). Fixed to BLE's effective table; also added the power layer's 30-min sunrise hysteresis. After:
+    altitude 12 m RMS median (0.9 % of range), 53 m worst run, 299 m max; battery 16 Wh RMS; applied actions agree on
+    99.94 % of steps. Remaining difference is mostly the sun (Cooper vs NOAA, up to 2.7°): a NOAA port, swapped in for
+    diagnosis only, halves altitude RMS to 5.8 m. The sun was not changed in the package. No failures occurred in
+    either simulator, so failure handling is untested.
+  - Speed, same job per model pair (dean-compute-02): one core 13,346 steps/s with BLE's balloon against 370,443
+    kinematic (28×) and BLE's 68 (196×), job 152568; one GPU 18k / 161k / 600k / 2.40M at 128 / 1,024 / 4,096 / 16,384
+    (kinematic 17.6–21.9× faster), job 152700. Setup C learner with BLE's balloon (shim in the benchmark script;
+    `transfer_train.py` not changed, plumbing needs train.py and sim/qrdqn.py): 7,901 transitions/s against 13,740
+    kinematic and BLE's 23.2.
+  - Transfer (2021 validation, 128 launches, job 152700): limited policies 14.97 ± 0.19 h kinematic (reproducing each
+    run's best_twr50 exactly) → 12.39 ± 0.24 h on BLE's balloon, paired difference −2.57 h (bootstrap −3.66 to −1.56);
+    drift 3.49 → 3.46. No failures; policies' lowest battery 118 Wh (median launch 167 Wh).
+  - **Compute: 1.1 GPU-hours, about 4.6 CPU-core-hours** (sacct), within 4 and 40. No 2022 file opened.
+
+## BLE's shipped controllers on real weather inside BLE · blereal1 (plan written Dec 16 23:20 ET, after the generated and 2021 runs and before any 2022 job was submitted)
+
+Question: how do BLE's own controllers score inside BLE (commit `72082fe`, source unmodified, speed1's CPU install)
+on historical ERA5 weather, next to their score on BLE's generated weather? The BLE side of "generated test vs real
+2022". Either outcome is reported; nothing is tuned. Each 2022 configuration is scored once; nothing is chosen on 2022.
+
+- **Wind.** `Era5WindField` (a `WindField` subclass passed through `BalloonEnv(arena=…)`, BLE's files untouched) reads
+  one launch's BalloonGym record: (x, y) mapped to lat/lon by BLE's own `calculate_latlng_from_offset`, bilinear on
+  the 1° grid, linear in pressure between the 18 model levels (52.9–133.9 hPa at standard surface pressure; nearest
+  level held outside), linear in time between 6-h frames from the launch time. `Era5Arena` subclasses BLE's arena,
+  keeping every RNG split, with the launch's real start time and station place (for the sun) in place of BLE's
+  2011–2014 date and ±10° location draws. Unit check (measured, 3,024 queries, 2021 and 2022 records): max |diff|
+  6–7e-6 m/s against scipy interpolation of the whole record; BLE's simplex noise on it s.d. 0.99 / 1.04 m/s.
+- **Launches.** The benchmark's own: valid2021 (128) and test2022 (384), station place and start time from v2's
+  `missions_for` (`speed1/bg-v2`, b0eb691), exported once.
+- **Configurations.** (a) `gen`: BLE defaults, seeds 0–383. (b) `val`: ERA5 2021, forecast = ERA5, truth = ERA5 +
+  BLE's simplex noise, BLE's start-offset draw (200·Beta(1.2, 2)) seeded by the launch index. (c) `test`: the same on
+  2022, the headline. (d) sensitivity on 2022 for perciatelli44 and station_seeker only: `test_f24` (forecast = ERA5
+  24 h earlier, truth = ERA5, no simplex noise, BLE's start draw) and `test_onstation` (as `test`, zero start offset).
+  Controllers: `perciatelli44`, `station_seeker`, `random` (np.random seeded by index) for (a)–(c).
+- **Metric.** BLE's `eval_lib` loop and `_balloon_is_within_radius`: TWR50 = steps within 50 km over steps flown
+  (960 unless terminated); also over all 960, termination reasons, mean distance, pressure range, steps outside the
+  record's levels or latitudes. Mean over flights with 95 % bootstrap interval; hours of 48.
+- **Sanity check on 2021 before any 2022 job (measured, done).** 384/384 flights, no crashes; balloons 55.9–124.2 hPa,
+  0 % of steps outside the record's levels or ±30°; 2 of 128 flights ended early (out of power) for station_seeker and
+  for random, 0 for perciatelli44. TWR50: perciatelli44 29.2 %, station_seeker 23.9 %, random 2.1 %. Our loop
+  reproduces BLE's own `small_eval` for generated seed 1 exactly (perciatelli44 0.2823).
+- **Not a BalloonGym score.** BLE's balloon has power, pump and safety limits, ours is altitude-only, and BLE starts
+  off-station: these percentages go in their own column, never next to BalloonGym's TWR50.
+- **Budget.** ≤ 150 CPU-core-hours (expected ~40), CPU only, lab cluster. Outputs `paper/benchmark/ble_real.{md,json,py}`,
+  `ble_real.png`; scripts, logs, per-flight rows `/share/dean/sps252/balloongym-transfer/blereal1/`.
+- **Results (measured, added after the runs; each 2022 configuration scored once).** Mean TWR50 over flights,
+  [95 % bootstrap]; generated / 2021 / 2022 / 2022 day-old forecast / 2022 on station. perciatelli44 34.9 [31.7, 38.2]
+  / 28.9 [24.3, 33.7] / **26.7 [23.8, 29.7]** / 19.3 [16.9, 21.8] / 33.0 [29.9, 36.0]. station_seeker 31.7 / 23.9 /
+  **23.3** / 17.8 / 29.5. random 4.9 / 2.1 / 3.2. 4,224 flights, all complete; no burst or zero-pressure endings;
+  out of power 7.6 % (station_seeker) and 5.7 % (random) of 2022 flights, 0 for perciatelli44; balloon pressure
+  55.9–124.8 hPa, never outside the record's levels or ±30°. Hardest 2022 month August (6.6 % for both). Tables,
+  per-month breakdown, comparability notes: [benchmark/ble_real](benchmark/ble_real.md), `ble_real.png`, built by
+  `ble_real.py` from `ble_real.json`. Jobs 151270 (launches), 151506 (unit check), arrays 151620 (gen, val) and
+  152458 (2022). **Compute: 34.9 allocated CPU-core-hours** (sacct, all blereal jobs incl. 4 failed tries), of 150.
+
+## ERA5 against real Loon flights: wind error, trajectory divergence, day-old error · loon1 (plan written Dec 16 23:40 ET, before any loon1 job was submitted; no 2020–2022 data used)
+
+Question: where Loon balloons actually flew (2011–2019), (A) how wrong is the benchmark's ERA5 wind, (B) how fast does
+a balloon simulated in that wind with our own advection code drift away from the real balloon it shadows, (C) how wrong
+is the ERA5 wind of 24 h earlier (the benchmark's persistence forecast)? Reported whichever way it goes.
+
+- **Data (cited).** Rhodes & Candido 2021, *Loon Stratospheric Sensor Data*, Zenodo v3,
+  <https://doi.org/10.5281/zenodo.5119968> (concept DOI 10.5281/zenodo.3755988), CC BY 4.0, 17.6 GB in all; only the
+  2011–2019 CSV files (~3.5 GB) are downloaded, to `/share/dean/sps252/balloongym-transfer/loon1/`. Columns per the
+  README: time (UTC, GPS), latitude, longitude, GPS altitude, pressure (hPa, ±1), acs, propeller_on, and
+  `velocity_u/v` = the balloon's GPS drift over a ±3 min window (there is no separate wind sensor: Loon's "wind" is the
+  float's own drift).
+- **ERA5 (fixed).** The archive arm's pool, `/share/dean/sps252/balloongym-transfer/v2/era5_pool`: 312 ten-day windows
+  2007–2019, 6-hourly, 1°, ±30°, 18 model levels (52.9–133.9 hPa at standard surface pressure), the regridded
+  "ERA5 HEALPix NEST nside64" copy the benchmark trains on, float16. Read with the simulator's own `sim.wind.load_record`
+  and `wind_at` (b0eb691, files unmodified); Loon pressure → altitude by the record's own standard-atmosphere map
+  (`sim.degrade.pressure_pa` inverse). No new windows are built unless coverage is too thin.
+- **Sample filter (fixed now, before any error is computed).** propeller_on = 0; velocity present and ≤ 100 m/s;
+  pressure inside 53.0–133.5 hPa (no vertical extrapolation); |lat| ≤ 30°; time inside a pool window; |omega| ≤ 0.01
+  hPa/s (≈ 0.9 m/s vertical: drops launch ascent, terminal descent and fast manoeuvres); thinned to the first sample in
+  each 10-min bin per flight. Thresholds may change only from the omega/sampling distributions, never from errors.
+- **Sanity checks first.** (1) Velocity convention: my own centred finite difference of GPS positions against
+  `velocity_u/v` (bias, RMS, sign). (2) Integrating Loon's own velocity with `sim.dynamics.step` reproduces the track
+  (checks the advection code, units and longitude handling).
+- **A.** ERA5 − Loon per component at each sample: bias, s.d., RMS; overall and by pressure band, latitude band, year;
+  flights, flight-hours, samples. Autocorrelation of the error along a flight vs lag (e-folding hours), and between
+  different balloons vs horizontal separation (same hour, pressure within 5 hPa).
+- **B.** Segment starts every 24 h along each flight; the simulated balloon starts at the real position, its altitude
+  is set to the real balloon's pressure altitude at every 3-min step (the station-keeping step), and it drifts by
+  `sim.dynamics.step` in ERA5. Distance to the real balloon after 3, 6, 12, 24, 48 h: median and 10–90 %; a segment
+  counts for a horizon only if every sample up to it passes the filter with no gap > 30 min. Reference: the real
+  balloon's own displacement over the same time.
+- **C.** As A with the frame 24 h earlier of the same window (samples ≥ 24 h into a window); also ERA5(t−24 h) − ERA5(t)
+  at the same samples, the benchmark's own persistence error, for comparison with σ = 3.2 m/s.
+- **D (only if time remains).** Loon segments that stayed within a few hundred km of a point ≥ 48 h, fraction of time
+  within 50 km of their apparent station. A pointer, not a controller comparison.
+- **Independence (to state).** No evidence found that Loon winds entered ERA5; NOAA and NASA GMAO ran them as new data in
+  research assimilation experiments. To be cited, labelled assumed unless confirmed.
+- **Intervals.** 95 % bootstrap over flights (1,000 resamples) for every headline number.
+- **Budget.** ≤ 300 CPU-core-hours, ≤ 150 GB, CPU only, lab cluster. Outputs `paper/flights/` (README.md, flights.json,
+  build.py, figures); scripts, logs, intermediate files `/share/dean/sps252/balloongym-transfer/loon1/`.
+- **Amendment, Dec 17 00:10 ET (after smoke job 153083 on 4 windows of Aug–Oct 2016).** B's continuation rule
+  changed: a segment still starts on a row passing the sample filter, but continues while rows stay in 53.0–133.5 hPa
+  and |lat| ≤ 30° with no propeller and no gap > 30 min; velocity and omega are no longer required mid-segment
+  (the shadow balloon follows the real altitude whatever it does). Reason, coverage only: 1.0 % of rows lack a
+  velocity and 0.2 % exceed the omega limit, scattered, so the old rule cut a run about every 1.4 h and left 12
+  segments at 24 h in the smoke set. The smoke set's B distances were seen (4 windows, 28 flights) before this
+  change; A and C rules are unchanged.
+- **Added after the main run (not in the plan).** Intervals resampling whole ERA5 windows (fleet balloons share
+  weather, ρ ≈ 0.7 within 200 km); a native-ERA5 cross-check (ARCO 0.25° hourly, the 4 windows with most samples,
+  chosen by count only).
+- **Results (measured, Dec 17 ~01:00 ET).** Full tables, method and limits: [flights](flights/README.md),
+  `tables.md` and three figures built by `flights/build.py` from `flights.json`. 780 flights, 663k flight-hours,
+  3.98 M samples, 135 windows, 2014–2019. Sanity: Loon's velocity vs our own GPS finite difference 0.15/0.13 m/s RMS,
+  same sign 100 %; our advection code on Loon's own velocity ends 2.5 km off after 48 h (median).
+  - A: ERA5 − Loon RMS per component 3.55 m/s [3.50, 3.61 window bootstrap] (u 3.67, v 3.44; bias ≤ 0.13). Error
+    e-folding along a flight 3.3 h [3.2, 3.4].
+  - C: ERA5 of 24 h earlier − Loon 5.73 [5.60, 5.85]; ERA5(t−24 h) − ERA5(t) at the same samples 4.34 [4.22, 4.46].
+    Both exceed the benchmark's σ = 3.2, which is close to A instead.
+  - B: shadow balloon to real balloon, median (10–90 %): 34 km (13–69) at 3 h, 106 (40–217) at 12 h, 177 (65–377) at
+    24 h, 317 (112–703) at 48 h; about 0.5 × the real balloon's own displacement at every horizon. 20,877–28,386
+    segments, 683–765 flights, 67–70 months.
+  - Native ERA5 is no closer to Loon than the benchmark's copy (3.52 vs 3.51 m/s, same 300,756 samples; copies differ
+    by 0.83). D (pointer only): 3,167 48-h segments within 300 km of their centroid; median 0.20 of time within 50 km.
+  - Independence from ERA5 assumed, not verified (no source found that ERA5 assimilated Loon). Jobs 152955, 153048,
+    153083 (failed), 153218, 153393, 153398, 153595, 154283, 154332, 154554, 154880. **Compute: 6.1 allocated
+    CPU-core-hours** of 300, no GPU; 7.4 GB under `loon1/`. Nothing committed.
+
+## What forecast error costs · ferr1 (plan written Dec 16 23:42 ET, before any ferr1 job was submitted; 2021 validation only, never 2022)
+
+Question (a measurement, no hypothesis): on the 128 launches of 2021 validation, how do hours within 50 km (of 48) fall as
+the forecast gets worse, for the planner and for the learned controller? Places the benchmark's day-old forecast on that
+axis. Fourth knob beside [knobs](fidelity/knobs.md); outputs `paper/fidelity/forecast_error.{md,json,py,png,pdf}`.
+
+- **Forecast of controllable size.** For record i, one error field e_i = `belief.error_draws(BeliefConfig(), fold_in(key(20261216), i), truth, 1)[0]`:
+  the simulator's GP (Matern 5/2 over 544 km and 1.3 km, Matern 3/2 over 9.1 h, sigma 3.2, 256 features) on the record's
+  own grid as `load_record` reads it. Reads no wind. Stored once (`ferr1/errors/*.npy`, hashes in its manifest), not
+  rescaled per record. Forecast at size s: **truth − (s/3.2)·e_i**, one pattern for every s (the matched construction,
+  `v2/MATCHED.md`, on the global records). Records 0–2: the limited arm's 2019-01/04/07; 3–14: 2021-01..12 validation.
+  Knobs: scientific = s ∈ {0, 1.0, 2.0, 3.2, 5.0} m/s (learned training at {0, 1.0, 3.2, 5.0}); fixed = everything else,
+  including the controllers' assumed correction scale, held at the benchmark's 3.2 for every s (only the actual error
+  moves); nuisance = the one error draw per record and training seeds.
+- **Where persistence sits.** The same job measures the RMS per component of the 24 h persistence error (truth − truth 24 h
+  earlier) on the 12 validation records: launch band 10°S–10°N, and along the 128 launches (frames covering each 48 h
+  flight, grid points within 5° of the station, all levels), with the stored error's realised RMS at s = 3.2 on the same
+  points. Persistence is not a GP draw (its structure differs), so its place on the s axis is by RMS only.
+- **Code.** Snapshot `/share/dean/sps252/balloongym-transfer/ferr1/` (home at quota): `planner/` = copy of `ref2`
+  (SHA256SUMS verified) plus `scripts/ferr_planner.py`, ref2's `score_planner.py` restricted to valid2021 with one
+  flag-guarded option (`--error-sigma S`: plan on the stored-error forecast; without it the wind is ref2's `load(record)`);
+  `learn/` = copy of v2's snapshot plus `ferr_errors.py`, `ferr_common.py`, `ferr_eval.py` (train_transfer's validation
+  panel and `qrdqn.evaluate`, rebuilt outside training) and `ferr_train.py` (v2's `transfer_train.py` whose RecordSet returns
+  the stored-error forecast for training and validation records; nothing else changed). No repo package file is touched.
+- **1. Planner** (package defaults as ref2: `mpc` = readings on, measured-kernel correction; `mpc_blind` = same planner on
+  the forecast alone, readings off) at s = 0, 1, 2, 3.2, 5 on the 128 launches. Plus `mpc_blind` on the default persistence
+  path (new: the readings-off persistence point). CPU arrays, one window per task, `default_partition`, 4 CPUs.
+- **Checks (must pass before any planner number is reported).** (i) s = 0: `mpc` and `mpc_blind` equal ref2's valid2021
+  `mpc_truth` rows launch by launch (forecast = truth exactly; readings then have zero residual). (ii) Default path
+  unchanged: `mpc` with no flag on windows 0–1 (64 launches) equals ref2's valid2021 `mpc` rows launch by launch.
+- **2. Learned zero-shot.** v2 limited seeds 1–5 (`runs/v2/full-limited-s{1-4955,2-5041-r1,3-9873-r1,4-11545,5-15667}`),
+  `params_best` (as asked) and `params_last`, flown at persistence and s = 0, 1, 2, 3.2, 5, correction scale 3.2.
+  Check: the persistence replay of `params_best` reproduces each run's `best_twr50` (GPU in training, CPU here; report any
+  difference in ticks).
+- **3. Learned, trained at s.** `ferr_train.py`: the limited arm exactly (3 windows, its launch table, 41,728 launches,
+  setup C, 312,500 vector steps = 40M transitions, validation every 5,000 on the 128 launches) with the stored-error forecast
+  at s ∈ {0, 1.0, 3.2, 5.0} for training and validation, seeds 1–3: 12 runs, `gpu`/`default_partition` (not `dean`, which
+  others are using), at most 6 at once, requeue restarts from zero. One smoke run (4,800 steps) first. Each run then flown
+  by `ferr_eval.py` at every condition (best and last).
+- **Reporting.** Hours = mean TWR50 × 48. Planner: 95 % bootstrap over launches (2,000 resamples, seed 0, `bg.summary`'s
+  method). Learned: mean ± sample s.d. over seeds, per checkpoint. Caveat fixed now: `params_best` is selected on these same
+  128 launches (zero-shot under persistence; trained-at-s under its own s), so best-checkpoint scores at the selecting
+  condition are biased up; `params_last` is unselected and is shown beside it. The persistence points from earlier work
+  (planner 12.47, learned 13.98 ± 0.15 = last-quarter curve mean) are placed as labelled points.
+- **Reused.** The older simulator's runs (`paper/evidence/flights.csv`: four 2021 dates, 128 launches, hourly 2° ERA5,
+  `gp_fitted@x` / `on/gp_fitted@x` at 0.5–5 m/s) answer part 1 in other code and are tabled beside it, not pooled.
+- **Budget.** ≤ 16 GPU-hours (expected ~14: 12 × ~1.1 + smoke), ≤ 150 CPU-core-hours (expected ~90), lab compute only.
+- **Added Dec 17 ~01:10 ET, after the Loon result (`paper/flights/README.md`: ERA5 vs 780 Loon flights 3.55 m/s RMS per component, 24-h-old ERA5 5.73) and before any s = 5.7 score existed:** s = 5.7 m/s for the planner (readings on and off) and the zero-shot learned rows (same stored patterns, same code). Not added to the trained-at-s arm. The figure marks 3.55 and 5.73 as reference lines (our own measurement, cited).
+
+## Test years beyond 2022: do the station-keeping rankings hold? · years1 (plan written Dec 16 23:45 ET, before any policy or planner was scored on 2020, 2023 or 2024)
+
+Question: the 2022 test is one year, so one phase of the quasi-biennial oscillation (QBO). Build the same test for
+2020, 2023 and 2024 (never used: training 2007–2019, validation 2021, test 2022) and score every existing trained
+station-keeping controller on them once. Nothing is trained, re-selected or tuned on the new years; reported whichever
+way it goes.
+
+- **Records (same recipe as 2022).** Per year, 12 windows of 240 h from 00 UTC on the 16th, 6-hourly (41 frames; the
+  first 24 h are the day-old forecast's history), ERA5 model levels 49–66 from Google's ARCO-ERA5 model-level store
+  (`model-level-1h-0p25deg.zarr-v1`), bilinear to HEALPix nside 256 and averaged to nside 64, float16
+  (stratodiff `tools/era5_cbottle_fields.py` `band()`, sha256 `5d25649a…`, imported unchanged), then
+  `transfer_records.py`'s HEALPix-to-1° interpolation, layout and `validate()` (sha256 `662b2887…`, unchanged).
+  Builder `years1/scripts/build_window.py` computes only the window's 41 times (each time is independent in the
+  recipe). **Recipe gate:** rebuild 2022-01 and require every array equal to `records/era5_test_coarse`'s file
+  (hashes or max abs difference reported). A year the store does not cover is reported as not built; no other
+  source or recipe is substituted.
+- **Launches (same rule as 2022).** `transfer_records.py`'s era5_test_coarse rule with only the year changed: month
+  m flies seeds 32 (m−1) + i, i = 0..31 (the same 384 seeds as 2022), start hours `records.start_hours(seed, 48,
+  hours)`, stations and start places drawn by `missions_for` inside the scorer as for 2022. Checked: the rule
+  regenerates the 2022 manifest exactly. One manifest per year: `years1/records/YEAR/manifest.json`.
+- **Scoring (frozen code, same settings).** `transfer_eval.py` (sha256 `c25d2a65…`, unchanged) run through
+  `years1/scripts/score_year.py`, which only sets the module constant `YEAR` (the scorer's year check); σ = 3.2 m/s,
+  forecast = 24 h earlier, `--coast` (drift), `params_best.npz`. Policies: the 11 v2 arms × 5 seeds (the 55 runs
+  listed in "v2 station keeping on 2022 · scoring") and the 5 matched sources × 5 seeds (matched1 ble/era5, matched2
+  three arms). Planner rows: ref2's `score_planner.py` (sha256 `3b6480e3…`, unchanged) through
+  `years1/scripts/planner_year.py`, which only registers split `testYYYY` (2022's windows moved to YYYY, same seeds);
+  controllers `mpc` (forecast + readings), `mpc_truth` (true wind) and `coast` (check: must equal the scorer's drift).
+  Each (policy, year) is scored once; an existing output file stops the job.
+- **Gate before any new year.** Rescoring v2 `limited` (and matched1 ble/era5) on 2022 with this pipeline must
+  reproduce the stored 2022 per-launch rows (`scores/v2/limited.jsonl`, `matched1/scores/matched.jsonl`) exactly;
+  otherwise stop.
+- **Reading rule (fixed now).** Rankings hold across years if the Spearman correlation of arm means between 2022 and
+  each new year is at least 0.9 and no pair of arms whose 2022 gap exceeds the larger seed s.d. changes order;
+  otherwise report per-year tables and say the year matters. Applied to the 11 v2 arms (the matched2 design's 5 arms
+  are checked the same way, separately, since their training differs). Seed s.d. = sample s.d. of the 5 seeds'
+  2022 means.
+- **Reported.** Per arm and year: hours within 50 km of 48, mean ± s.d. over 5 seeds; per-month means; headroom =
+  true-wind planner minus drift, per year; Spearman and the pair check by year; a pooled table (2022 + new years)
+  with a 95 % bootstrap interval over launches for the reference rows. Outputs `paper/sources/years.{md,json,py,png}`,
+  `paper/weather/era5_test_YYYY.json`; cluster files under `/share/dean/sps252/balloongym-transfer/years1/`.
+- **QBO phase (cited: NOAA CPC 50 hPa zonal wind index, original series, m/s,
+  <https://www.cpc.ncep.noaa.gov/data/indices/qbo.u50.index>, read Dec 16).** 2022: easterly Jan–Sep (−6.1 to −13.4,
+  Sep −0.5), westerly Oct–Dec (+5.1 to +8.1). 2020: Jan +1.9, easterly Feb–Aug (−1.0 to −9.7), westerly Sep–Dec (+2.3
+  to +8.4) — nearly 2022's phase. 2023: westerly Jan–Oct (+1.1 to +12.5), easterly Nov–Dec (−0.4, −6.8) — the
+  opposite phase to 2022. 2024: easterly Jan–Aug (−1.4 to −14.4), westerly Sep–Dec (+4.9 to +12.2) — 2022's phase.
+  So only 2023 tests the other phase.
+- **Budget.** ≤ 400 CPU-core-hours, ≤ 8 GPU-hours (none planned), ≤ 80 GB under `years1/`, `default_partition`,
+  restartable arrays.
+- **Recipe gate (measured, job 153044): passed.** Rebuilt 2022-01 equals `records/era5_test_coarse`'s file in every
+  array (u, v float16: max abs difference 0, sha256 of u `7530cc89…` both; axes, levels, start time identical).
+  The year rule regenerates the 2022 manifest exactly. ARCO's model-level store covered all three years.
+- **Built (measured).** 2020, 2023, 2024: 12 windows each, all validated by `transfer_records.validate`; manifests
+  sha256 2020 `57043238…`, 2023 `7ccf5437…`, 2024 `1ce8b2a9…` (per-file hashes in `years1/records/YEAR/SHA256SUMS`),
+  copied to `paper/weather/era5_test_{2020,2023,2024}.json`. Jobs: builds 153322 (2020), 153394 (2023), 153479 and
+  153535 (2024: the same array was submitted twice after a Slurm timeout; the two raced, each month was written once
+  and the losing task's link was refused), manifests 153325, 153399, 153946.
+- **Scoring gate (measured): passed.** v2 `limited` (2,304 rows) and matched1 ble/era5 (4,224 rows) rescored on
+  2022 through `score_year.py` (job 153068) equal the stored rows in every field; ref2's planner path through
+  `planner_year.py` (153197 coast, 153198 mpc, window 2022-01) equals ref2's rows except wall-clock seconds.
+- **Scoring jobs (CPU, `default_partition`).** Scorer arrays 153376 (2020), 153401 (2023), 153949 (2024), 13 tasks
+  each, each (policy, year) scored once. Planner arrays mpc / mpc_truth / coast: 2020 153529 / 153531 / 153533; 2023
+  153469 / 153473 / 154635; 2024 153954 / 153956 / 153958. Disclosure: the 2023 planner-path coast (the drift check,
+  no trained policy) was run twice concurrently (153534 and a duplicate 153477 from the timed-out submission); 11 of
+  12 files were corrupted by the race, moved to `scores/2023/ref2-coast-race/`, and the array rerun once (154635).
+  Checks: drift identical in all 13 score files per year; planner-path coast equals drift on every launch, all four
+  years. Row hashes `years1/scores/SHA256SUMS` (`142b9d64…`, 151 files).
+- **Result (measured, hours within 50 km of 48, mean ± SD over 5 seeds; 2020 / 2022 / 2023 / 2024).** ERA5 limited
+  11.27 / 12.14 / 11.78 / 10.58; ERA5 6 y 11.48 / 12.50 / 12.06 / 10.92; GP fitted 24 10.36 / 11.30 / 11.02 / 9.90;
+  cBottle calibrated 10.75 / 11.65 / 11.00 / 10.20; cBottle original 7.58 / 7.45 / 7.87 / 7.20; drift 2.75 / 2.72 /
+  2.91 / 2.43; planner on forecast 10.13 / 11.08 / 10.53 / 9.53; planner on true wind 16.87 / 18.93 / 18.05 / 15.98;
+  headroom 14.12 / 16.21 / 15.14 / 13.55. All arms, SDs, months, intervals: [years](sources/years.md), `years.png`,
+  built by `years.py` from `years.json` (sha256 `8894486a…`).
+- **Reading, per the rule above.** v2 (11 arms): rankings hold in every year (Spearman 0.900 in 2020, exactly the
+  threshold; 0.945 in 2023, the opposite QBO phase; 1.000 in 2024; no flip among 43 tested pairs). matched2 (5
+  arms): holds in 2020 (1.000) and 2024 (0.900); the year matters in 2023 (0.700: ERA5 rises above BLE and GP
+  fitted, pairs within 2022 seed spread; no tested pair flips). Secondary readings at the one-SD threshold vary by
+  year (calibrated cBottle vs GP fitted 24; ERA5 3 y/6 y vs limited).
+- **Compute (sacct, final attempts): 61.7 CPU-core-hours** (build 12.2, score 7.6, planner 41.9), 0 GPU-hours, 2.3
+  GB under `years1/`. Nothing trained, selected or tuned on 2020, 2023 or 2024.
