@@ -1,0 +1,462 @@
+% Candidate references for BalloonGym related work. Compiled 2026-12-14. See README.md for labels.
+% note = {[C] ...}   opened by the compiler this session
+% note = {[C-w] ...} opened by a search worker this session; re-open before quoting numbers
+% Keys already in references.bib (loon, ble, mpc, coverage, visits, cbottle, era5, qrdqn, igra) are not repeated.
+%
+% Suggested updates to existing keys (venue fields from Crossref/Semantic Scholar via workers; not opened):
+%   coverage: Haroon & Schuler, IEEE Aerospace Conference 2026, pp. 1--14, doi 10.1109/AERO66936.2026.11520127
+%   mpc:      Pasetsky et al., ICRA 2026, pp. 9903--9910, doi 10.1109/ICRA57385.2026.11696375
+%   ble:      the software entry in the BLE README has version = {1.0.0}, month = {12}
+
+% ---------- Balloon and HAP control ----------
+
+@misc{greaves2022bleblog,
+  author = {Greaves, Joshua and Castro, Pablo Samuel},
+  title = {The {Balloon Learning Environment}},
+  howpublished = {Google Research Blog},
+  year = {2022}, month = feb,
+  url = {https://research.google/blog/the-balloon-learning-environment/},
+  note = {[C] Posted 17 February 2022}
+}
+@inproceedings{agarwal2022reincarnating,
+  author = {Agarwal, Rishabh and Schwarzer, Max and Castro, Pablo Samuel and Courville, Aaron and Bellemare, Marc G.},
+  title = {Reincarnating Reinforcement Learning: Reusing Prior Computation to Accelerate Progress},
+  booktitle = {Advances in Neural Information Processing Systems}, volume = {35}, year = {2022},
+  doi = {10.52202/068431-2099}, url = {https://arxiv.org/abs/2206.01626},
+  note = {[C-w] Uses BLE as a testbed}
+}
+@inproceedings{saunders2023resource,
+  author = {Saunders, Jack and Prenevost, Lo{\"i}c and {\c{S}}im{\c{s}}ek, {\"O}zg{\"u}r and Hunter, Alan and Li, Wenbin},
+  title = {Resource-Constrained Station-Keeping for Latex Balloons Using Reinforcement Learning},
+  booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages = {1102--1109}, year = {2023}, doi = {10.1109/IROS55552.2023.10341711},
+  url = {https://arxiv.org/abs/2303.01173},
+  note = {[C-w] arXiv version titled "...for Helium Balloons..."; venue from Crossref}
+}
+@inproceedings{saunders2024launch,
+  author = {Saunders, Jack and Saeedi, Sajad and Hartshorne, Adam and Xu, Binbin and {\c{S}}im{\c{s}}ek, {\"O}zg{\"u}r and Hunter, Alan and Li, Wenbin},
+  title = {Identifying Optimal Launch Sites of High-Altitude Latex-Balloons using {Bayesian} Optimisation for the Task of Station-Keeping},
+  booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)},
+  pages = {13128--13135}, year = {2024}, doi = {10.1109/IROS58592.2024.10802275},
+  url = {https://arxiv.org/abs/2403.10784}, note = {[C-w]}
+}
+@inproceedings{schuler2025seasonal,
+  author = {Schuler, Tristan K. and Prasad, Chinthan and Kiselev, Georgiy and Sofge, Donald},
+  title = {Seasonal Station-Keeping of Short Duration High Altitude Balloons Using Deep Reinforcement Learning},
+  booktitle = {IEEE Aerospace Conference}, pages = {1--11}, year = {2025},
+  doi = {10.1109/AERO63441.2025.11068667}, url = {https://arxiv.org/abs/2502.05014},
+  note = {[C-w] Venue from Crossref}
+}
+@article{he2025path,
+  author = {He, Yingzhe and Guo, Kai and Wang, Chisheng and Fu, Keyi and Zheng, Jiehao},
+  title = {Path Planning for Autonomous Balloon Navigation with Reinforcement Learning},
+  journal = {Electronics}, volume = {14}, number = {1}, pages = {204}, year = {2025},
+  doi = {10.3390/electronics14010204}, note = {[C-w]}
+}
+@article{fan2024soo,
+  author = {Fan, Yuanqiao and Deng, Xiaolong and Yang, Xixiang and Long, Yuan and Bai, Fangchao},
+  title = {Station-Keeping Control of Stratospheric Balloons Based on Simultaneous Optimistic Optimization in Dynamic Wind},
+  journal = {Electronics}, volume = {13}, number = {20}, pages = {4032}, year = {2024},
+  doi = {10.3390/electronics13204032}, note = {[C-w]}
+}
+@article{brown2024viability,
+  author = {Brown, David and Linz, Marianna and Leidich, Jared},
+  title = {Seasonal and geographic viability of high altitude balloon navigation},
+  journal = {Scientific Reports}, volume = {14}, pages = {21861}, year = {2024},
+  doi = {10.1038/s41598-024-71445-9}, note = {[C-w]}
+}
+@article{brown2025goldilocks,
+  author = {Brown, David and Leidich, Jared},
+  title = {The stratospheric {Goldilocks} zone is critical for high-altitude balloon navigation},
+  journal = {Communications Earth \& Environment}, volume = {6}, pages = {544}, year = {2025},
+  doi = {10.1038/s43247-025-02526-4}, note = {[C-w] Abstract only}
+}
+@article{jeger2024outdoor,
+  author = {Jeger, Simon L. and Lawrance, Nicholas and Achermann, Florian and Pang, Oscar and Kovac, Mirko and Siegwart, Roland Y.},
+  title = {Reinforcement Learning for Outdoor Balloon Navigation: A Successful Controller for an Autonomous Balloon},
+  journal = {IEEE Robotics \& Automation Magazine}, volume = {31}, number = {2}, pages = {26--38}, year = {2024},
+  doi = {10.1109/MRA.2023.3271203}, note = {[C-w] Abstract/summary only}
+}
+@article{candido2025weather,
+  author = {C{\^a}ndido, Bruno and Rodrigues, Catarina and Moutinho, Alexandra and Azinheira, Jos{\'e} Raul},
+  title = {Modeling, Altitude Control, and Trajectory Planning of a Weather Balloon Subject to Wind Disturbances},
+  journal = {Aerospace}, volume = {12}, number = {5}, pages = {392}, year = {2025},
+  doi = {10.3390/aerospace12050392}, note = {[C-w]}
+}
+@article{sponaugle2025flow,
+  author = {Sponaugle, Austin and Pereira, Guilherme A. S.},
+  title = {Flow-Aware Trajectory Planning for Controlled-Altitude Balloons},
+  journal = {Applied Sciences}, volume = {15}, number = {23}, pages = {12366}, year = {2025},
+  doi = {10.3390/app152312366}, note = {[C-w]}
+}
+@article{xie2022receding,
+  author = {Xie, Mengshan and Long, Yuan and Deng, Xiaolong and Yang, Xixiang},
+  title = {Station-keeping of Stratospheric Aerostat with Receding Horizon Tree Search Planning Method},
+  journal = {Journal of Physics: Conference Series}, volume = {2410}, number = {1}, pages = {012008}, year = {2022},
+  doi = {10.1088/1742-6596/2410/1/012008}, note = {[C-w] Abstract only}
+}
+@misc{waterman2025pod,
+  author = {Waterman, Adam and Guay, Martin},
+  title = {{TODO: confirm exact title at arXiv 2511.22123}},
+  year = {2025}, url = {https://arxiv.org/abs/2511.22123},
+  note = {[C-w] Content checked by a worker; title not recorded}
+}
+@inproceedings{wolf2010probabilistic,
+  author = {Wolf, Michael T. and Blackmore, Lars and Kuwata, Yoshiaki and Fathpour, Nanaz and Elfes, Alberto and Newman, Claire},
+  title = {Probabilistic motion planning of balloons in strong, uncertain wind fields},
+  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)},
+  pages = {1123--1129}, year = {2010}, doi = {10.1109/ROBOT.2010.5509135},
+  note = {[C-w] Metadata and NASA tech brief}
+}
+
+% ---------- Benchmark precedents ----------
+
+@article{taboga2026building2building,
+  author = {Taboga, Vincent and Veilleux, Justin and Jang, Doseok and Rankawat, Anushree and Bacon, Pierre-Luc},
+  title = {{Building2Building}: A Large Scale Benchmark for Generalizable Real-World Reinforcement Learning},
+  journal = {Reinforcement Learning Journal}, volume = {7}, year = {2026},
+  url = {https://rlj.cs.umass.edu/2026/papers/Paper103.html},
+  note = {[C] abstract; [C-w] split details. arXiv:2607.16534. Pages TBD}
+}
+@article{ponse2025chargax,
+  author = {Ponse, Koen and Kleuker, Jan Felix and Moerland, Thomas M. and Plaat, Aske},
+  title = {{Chargax}: A {JAX} Accelerated {EV} Charging Simulator},
+  journal = {Reinforcement Learning Journal}, volume = {6}, pages = {364--383}, year = {2025},
+  url = {https://rlj.org/papers/ponse2025chargax},
+  note = {[C-w] Author order from the RLJ BibTeX; the PDF lists Plaat before Moerland}
+}
+@article{tao2025benchmarking,
+  author = {Tao, Ruo Yu and Guo, Kaicheng and Allen, Cameron and Konidaris, George},
+  title = {Benchmarking Partial Observability in Reinforcement Learning with a Suite of Memory-Improvable Domains},
+  journal = {Reinforcement Learning Journal}, volume = {6}, pages = {1412--1439}, year = {2025},
+  url = {https://rlj.org/papers/tao2025benchmarking}, note = {[C-w] POBAX}
+}
+@article{solow2025wofostgym,
+  author = {Solow, William and Saisubramanian, Sandhya and Fern, Alan},
+  title = {{WOFOSTGym}: A Crop Simulator for Learning Annual and Perennial Crop Management Strategies},
+  journal = {Reinforcement Learning Journal}, volume = {6}, pages = {671--689}, year = {2025}, note = {[C-w]}
+}
+@article{turnau2025joint,
+  author = {Turnau, Justin and Da, Longchao and Vo, Khoa and Rafi, Ferdous Al and Bachiraju, Shreyas and Chen, Tiejin and Wei, Hua},
+  title = {Joint-Local Grounded Action Transformation for Sim-to-Real Transfer in Multi-Agent Traffic Control},
+  journal = {Reinforcement Learning Journal}, volume = {6}, pages = {2271--2290}, year = {2025}, note = {[C-w]}
+}
+@article{patterson2024cross,
+  author = {Patterson, Andrew and Neumann, Samuel and Kumaraswamy, Raksha and White, Martha and White, Adam},
+  title = {Cross-environment Hyperparameter Tuning for Reinforcement Learning},
+  journal = {Reinforcement Learning Journal}, volume = {5}, pages = {2298--2319}, year = {2024}, note = {[C-w]}
+}
+@article{coblin2026dynamics,
+  author = {Coblin, Jordan and Wang, Han and White, Martha and White, Adam},
+  title = {Dynamics Models for Offline Hyperparameter Selection in Real-World {RL}},
+  journal = {Reinforcement Learning Journal}, volume = {7}, year = {2026}, note = {[C-w]}
+}
+@article{hamed2026rethinking,
+  author = {Hamed, Hany and Naik, Abhishek and Bellinger, Colin and Mahmood, A. Rupam},
+  title = {Rethinking the Suitability of {RL} Algorithms Under Practical Transfer Constraints},
+  journal = {Reinforcement Learning Journal}, volume = {7}, year = {2026}, note = {[C-w]}
+}
+@article{pleiss2026synthetic,
+  author = {Pleiss, Leonard S. and Schmidt, Carolin and Schiffer, Maximilian},
+  title = {Synthetic Monitoring Environments for Reinforcement Learning},
+  journal = {Reinforcement Learning Journal}, volume = {7}, year = {2026}, note = {[C-w]}
+}
+@article{escamilla2026towards,
+  author = {Aguilar Escamilla, Jose Efraim and Zhou, Lingdong and Zhu, Xiangqi and Wang, Huazheng},
+  title = {Towards Affordable Energy: A Gymnasium Environment for Electric Utility Demand-Response Program},
+  journal = {Reinforcement Learning Journal}, volume = {7}, year = {2026}, note = {[C-w]}
+}
+@inproceedings{yeh2023sustaingym,
+  author = {Yeh, Christopher and Li, Victor and Datta, Rajeev and Arroyo, Julio and Christianson, Nicolas and Zhang, Chi and Chen, Yize and Hosseini, Mohammad Mehdi and Golmohammadi, Azarang and Shi, Yuanyuan and Yue, Yisong and Wierman, Adam},
+  title = {{SustainGym}: Reinforcement Learning Environments for Sustainable Energy Systems},
+  booktitle = {Advances in Neural Information Processing Systems 36 (Datasets and Benchmarks Track)},
+  pages = {59464--59476}, year = {2023}, doi = {10.52202/075280-2598}, note = {[C-w]}
+}
+@inproceedings{monroc2024wfcrl,
+  author = {Bizon Monroc, Claire and Bu{\v{s}}i{\'c}, Ana and Dubuc, Donatien and Zhu, Jiamin},
+  title = {{WFCRL}: A Multi-Agent Reinforcement Learning Benchmark for Wind Farm Control},
+  booktitle = {Advances in Neural Information Processing Systems 37 (Datasets and Benchmarks Track)},
+  pages = {133254--133281}, year = {2024}, doi = {10.52202/079017-4235}, note = {[C-w]}
+}
+@misc{salaorni2025gym4real,
+  author = {Salaorni, Davide and De Paola, Vincenzo and Delpero, Samuele and Dispoto, Giovanni and Bonetti, Paolo and Russo, Alessio and Calcagno, Giuseppe and Trov{\`o}, Francesco and Papini, Matteo and Metelli, Alberto Maria and Mussi, Marco and Restelli, Marcello},
+  title = {{Gym4ReaL}: A Suite for Benchmarking Real-World Reinforcement Learning},
+  year = {2025}, url = {https://arxiv.org/abs/2507.00257}, note = {[C-w] No venue listed}
+}
+@inproceedings{goldfeder2026smart,
+  author = {Goldfeder, Judah and Dean, Victoria and Jiang, Zixin and Wang, Xuezheng and Dong, Bing and Lipson, Hod and Sipple, John},
+  title = {The Smart Buildings Control Suite: A Diverse Open Source Benchmark to Evaluate and Scale {HVAC} Control Policies for Sustainability},
+  booktitle = {Advances in Neural Information Processing Systems}, year = {2026},
+  url = {https://arxiv.org/abs/2410.03756}, note = {[C-w] Track not stated}
+}
+@inproceedings{wiggert2022navigating,
+  author = {Wiggert, Marius and Doshi, Manan and Lermusiaux, Pierre F. J. and Tomlin, Claire J.},
+  title = {Navigating Underactuated Agents by Hitchhiking Forecast Flows},
+  booktitle = {IEEE Conference on Decision and Control (CDC)}, pages = {2417--2424}, year = {2022},
+  doi = {10.1109/CDC51059.2022.9992375}, note = {[C-w] eScholarship PDF}
+}
+@inproceedings{marot2021learning,
+  author = {Marot, Antoine and Donnot, Benjamin and Dulac-Arnold, Gabriel and Kelly, Adrian and O'Sullivan, Aidan and Viebahn, Jan and Awad, Mariette and Guyon, Isabelle and Panciatici, Patrick and Romero, Camilo},
+  title = {Learning to run a Power Network Challenge: a Retrospective Analysis},
+  booktitle = {Proceedings of the NeurIPS 2020 Competition and Demonstration Track}, series = {PMLR},
+  volume = {133}, pages = {112--132}, year = {2021}, note = {[C-w]}
+}
+@article{blum2021boptest,
+  author = {Blum, David and Arroyo, Javier and Huang, Sen and Drgo{\v{n}}a, J{\'a}n and Jorissen, Filip and Walnum, Harald Taxt and Chen, Yan and Benne, Kyle and Vrabie, Draguna and Wetter, Michael and Helsen, Lieve},
+  title = {Building optimization testing framework ({BOPTEST}) for simulation-based benchmarking of control strategies in buildings},
+  journal = {Journal of Building Performance Simulation}, volume = {14}, number = {5}, pages = {586--610}, year = {2021},
+  doi = {10.1080/19401493.2021.1986574}, note = {[C-w] Partial: metadata plus test-case docs}
+}
+@article{rasp2024weatherbench2,
+  author = {Rasp, Stephan and Hoyer, Stephan and Merose, Alexander and Langmore, Ian and Battaglia, Peter and Russell, Tyler and Sanchez-Gonzalez, Alvaro and Yang, Vivian and Carver, Rob and Agrawal, Shreya and Chantry, Matthew and Ben Bouallegue, Zied and Dueben, Peter and Bromberg, Carla and Sisk, Jared and Barrington, Luke and Bell, Aaron and Sha, Fei},
+  title = {{WeatherBench 2}: A Benchmark for the Next Generation of Data-Driven Global Weather Models},
+  journal = {Journal of Advances in Modeling Earth Systems}, volume = {16}, number = {6}, year = {2024},
+  doi = {10.1029/2023MS004019}, note = {[C-w]}
+}
+@inproceedings{cobbe2020leveraging,
+  author = {Cobbe, Karl and Hesse, Christopher and Hilton, Jacob and Schulman, John},
+  title = {Leveraging Procedural Generation to Benchmark Reinforcement Learning},
+  booktitle = {Proceedings of the 37th International Conference on Machine Learning}, series = {PMLR},
+  volume = {119}, pages = {2048--2056}, year = {2020}, note = {[C-w]}
+}
+@article{benjamins2023contextualize,
+  author = {Benjamins, Carolin and Eimer, Theresa and Schubert, Frederik and Mohan, Aditya and D{\"o}hler, Sebastian and Biedenkapp, Andr{\'e} and Rosenhahn, Bodo and Hutter, Frank and Lindauer, Marius},
+  title = {Contextualize Me -- The Case for Context in Reinforcement Learning},
+  journal = {Transactions on Machine Learning Research}, year = {2023},
+  url = {https://openreview.net/forum?id=Y42xVBQusn}, note = {[C-w]}
+}
+@article{kirk2023survey,
+  author = {Kirk, Robert and Zhang, Amy and Grefenstette, Edward and Rockt{\"a}schel, Tim},
+  title = {A Survey of Zero-shot Generalisation in Deep Reinforcement Learning},
+  journal = {Journal of Artificial Intelligence Research}, volume = {76}, pages = {201--264}, year = {2023},
+  doi = {10.1613/jair.1.14174}, note = {[C-w]}
+}
+@article{dulacarnold2021challenges,
+  author = {Dulac-Arnold, Gabriel and Levine, Nir and Mankowitz, Daniel J. and Li, Jerry and Paduraru, Cosmin and Gowal, Sven and Hester, Todd},
+  title = {Challenges of real-world reinforcement learning: definitions, benchmarks and analysis},
+  journal = {Machine Learning}, volume = {110}, number = {9}, pages = {2419--2468}, year = {2021},
+  doi = {10.1007/s10994-021-05961-4}, note = {[C-w]}
+}
+@inproceedings{agarwal2021deep,
+  author = {Agarwal, Rishabh and Schwarzer, Max and Castro, Pablo Samuel and Courville, Aaron C. and Bellemare, Marc G.},
+  title = {Deep Reinforcement Learning at the Edge of the Statistical Precipice},
+  booktitle = {Advances in Neural Information Processing Systems 34}, year = {2021}, note = {[C-w]}
+}
+@article{patterson2024empirical,
+  author = {Patterson, Andrew and Neumann, Samuel and White, Martha and White, Adam},
+  title = {Empirical Design in Reinforcement Learning},
+  journal = {Journal of Machine Learning Research}, volume = {25}, number = {318}, pages = {1--63}, year = {2024}, note = {[C-w]}
+}
+
+% ---------- Fidelity and sim-to-real ----------
+
+@misc{truong2022rethinking,
+  author = {Truong, Joanne and Rudolph, Max and Yokoyama, Naoki and Chernova, Sonia and Batra, Dhruv and Rai, Akshara},
+  title = {Rethinking Sim2Real: Lower Fidelity Simulation Leads to Higher Sim2Real Transfer in Navigation},
+  year = {2022}, url = {https://arxiv.org/abs/2207.10821}, note = {[C-w]}
+}
+@misc{huang2026turbulence,
+  author = {Huang, Xun},
+  title = {Statistical Turbulence and High-Fidelity Disturbance Fields for Quadrotor Flight Control},
+  year = {2026}, url = {https://arxiv.org/abs/2610.06874}, note = {[C-w] Preprint}
+}
+@inproceedings{wu2025caewind,
+  author = {Wu, Jiahao and You, Hengxu and Du, Jing},
+  title = {Reliability Assessment of Convolutional Autoencoder-Based Wind Modeling for Autonomous Drone Training},
+  booktitle = {Proceedings of the 2025 Winter Simulation Conference}, year = {2025},
+  url = {https://www.informs-sim.org/wsc25papers/inv110.pdf}, note = {[C-w] Pages not confirmed}
+}
+@article{kadian2020sim2real,
+  author = {Kadian, Abhishek and Truong, Joanne and Gokaslan, Aaron and Clegg, Alexander and Wijmans, Erik and Lee, Stefan and Savva, Manolis and Chernova, Sonia and Batra, Dhruv},
+  title = {{Sim2Real} Predictivity: Does Evaluation in Simulation Predict Real-World Performance?},
+  journal = {IEEE Robotics and Automation Letters}, year = {2020}, url = {https://arxiv.org/abs/1912.06321}, note = {[C-w]}
+}
+@misc{muratore2019assessing,
+  author = {Muratore, Fabio and Gienger, Michael and Peters, Jan},
+  title = {Assessing Transferability from Simulation to Reality for Reinforcement Learning},
+  year = {2019}, url = {https://arxiv.org/abs/1907.04685}, note = {[C-w] The page lists DOI 10.1109/TPAMI.2019.2952353}
+}
+@inproceedings{tobin2017domain,
+  author = {Tobin, Josh and Fong, Rachel and Ray, Alex and Schneider, Jonas and Zaremba, Wojciech and Abbeel, Pieter},
+  title = {Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World},
+  booktitle = {IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, year = {2017},
+  url = {https://arxiv.org/abs/1703.06907}, note = {[C-w]}
+}
+@inproceedings{peng2018sim,
+  author = {Peng, Xue Bin and Andrychowicz, Marcin and Zaremba, Wojciech and Abbeel, Pieter},
+  title = {Sim-to-Real Transfer of Robotic Control with Dynamics Randomization},
+  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)}, year = {2018},
+  url = {https://arxiv.org/abs/1710.06537}, note = {[C-w]}
+}
+@misc{chen2022understanding,
+  author = {Chen, Xiaoyu and Hu, Jiachen and Jin, Chi and Li, Lihong and Wang, Liwei},
+  title = {Understanding Domain Randomization for Sim-to-real Transfer},
+  year = {2021}, url = {https://arxiv.org/abs/2110.03239}, note = {[C-w] Venue (ICLR 2022) not confirmed on the page}
+}
+@inproceedings{zhao2020sim,
+  author = {Zhao, Wenshuai and Pe{\~n}a Queralta, Jorge and Westerlund, Tomi},
+  title = {Sim-to-Real Transfer in Deep Reinforcement Learning for Robotics: a Survey},
+  booktitle = {IEEE Symposium Series on Computational Intelligence (SSCI)}, pages = {737--744}, year = {2020},
+  doi = {10.1109/SSCI47803.2020.9308468}, note = {[C-w]}
+}
+@misc{muratore2022robot,
+  author = {Muratore, Fabio and Ramos, Fabio and Turk, Greg and Yu, Wenhao and Gienger, Michael and Peters, Jan},
+  title = {Robot Learning from Randomized Simulations: A Review},
+  year = {2021}, url = {https://arxiv.org/abs/2111.00956}, note = {[C-w]}
+}
+@article{hofer2021sim2real,
+  author = {H{\"o}fer, Sebastian and Bekris, Kostas and Handa, Ankur and Gamboa, Juan Camilo and Mozifian, Melissa and Golemo, Florian and Atkeson, Chris and Fox, Dieter and Goldberg, Ken and Leonard, John and Liu, C. Karen and Peters, Jan and Song, Shuran and Welinder, Peter and White, Martha},
+  title = {{Sim2Real} in Robotics and Automation: Applications and Challenges},
+  journal = {IEEE Transactions on Automation Science and Engineering}, volume = {18}, number = {2}, pages = {398--400}, year = {2021},
+  doi = {10.1109/TASE.2021.3064065}, note = {[C-w] Metadata only}
+}
+@inproceedings{cutler2014reinforcement,
+  author = {Cutler, Mark and Walsh, Thomas J. and How, Jonathan P.},
+  title = {Reinforcement learning with multi-fidelity simulators},
+  booktitle = {IEEE International Conference on Robotics and Automation (ICRA)}, pages = {3888--3895}, year = {2014},
+  doi = {10.1109/ICRA.2014.6907423}, note = {[C-w]}
+}
+@misc{khairy2022multifidelity,
+  author = {Khairy, Sami and Balaprakash, Prasanna},
+  title = {Multifidelity Reinforcement Learning with Control Variates},
+  year = {2022}, url = {https://arxiv.org/abs/2206.05165}, note = {[C-w]}
+}
+@inproceedings{doering2023stranding,
+  author = {Doering, Andreas and Wiggert, Marius and Krasowski, Hanna and Doshi, Manan and Lermusiaux, Pierre F. J. and Tomlin, Claire J.},
+  title = {Stranding Risk for Underactuated Vessels in Complex Ocean Currents: Analysis and Controllers},
+  booktitle = {IEEE Conference on Decision and Control (CDC)}, year = {2023},
+  doi = {10.1109/CDC49753.2023.10383383}, note = {[C-w]}
+}
+@misc{oettershagen2017towards,
+  author = {Oettershagen, Philipp and Achermann, Florian and M{\"u}ller, Benjamin and Schneider, Daniel and Siegwart, Roland},
+  title = {Towards Fully Environment-Aware {UAVs}: Real-Time Path Planning with Online {3D} Wind Field Prediction in Complex Terrain},
+  year = {2017}, url = {https://arxiv.org/abs/1712.03608}, note = {[C-w]}
+}
+
+% ---------- ERA5 accuracy in the balloon band ----------
+
+@article{cadiou2026strateole,
+  author = {Cadiou, Pierre and Plougonven, Riwal and Podglajen, Aur{\'e}lien and Hertzog, Albert and Mac Farlane, Alexandra},
+  title = {Strateole 2 balloons reveal persistent errors in reanalyzed winds and trajectory calculations in the tropical lower stratosphere},
+  journal = {Atmospheric Chemistry and Physics}, volume = {26}, pages = {1665--1684}, year = {2026},
+  doi = {10.5194/acp-26-1665-2026}, note = {[C] Abstract numbers checked}
+}
+@article{podglajen2014assessment,
+  author = {Podglajen, Aur{\'e}lien and Hertzog, Albert and Plougonven, Riwal and {\v Z}agar, Nedjeljka},
+  title = {Assessment of the accuracy of (re)analyses in the equatorial lower stratosphere},
+  journal = {Journal of Geophysical Research: Atmospheres}, volume = {119}, number = {19}, year = {2014},
+  doi = {10.1002/2014JD021849}, note = {[C-w] Abstract only}
+}
+@article{friedrich2017comparison,
+  author = {Friedrich, Leon S. and McDonald, Adrian J. and Bodeker, Gregory E. and Cooper, Kathy E. and Lewis, Jared and Paterson, Alexander J.},
+  title = {A comparison of {Loon} balloon observations and stratospheric reanalysis products},
+  journal = {Atmospheric Chemistry and Physics}, volume = {17}, pages = {855--866}, year = {2017},
+  doi = {10.5194/acp-17-855-2017}, note = {[C-w]}
+}
+@article{ern2023qbo,
+  author = {Ern, Manfred and Diallo, Mohamadou A. and Khordakova, Dina and Krisch, Isabell and Preusse, Peter and Reitebuch, Oliver and Ungermann, J{\"o}rn and Riese, Martin},
+  title = {The quasi-biennial oscillation ({QBO}) and global-scale tropical waves in {Aeolus} wind observations, radiosonde data, and reanalyses},
+  journal = {Atmospheric Chemistry and Physics}, volume = {23}, pages = {9549--9583}, year = {2023},
+  doi = {10.5194/acp-23-9549-2023}, note = {[C-w]}
+}
+@article{banyard2024aeolus,
+  author = {Banyard, Timothy P. and Wright, Corwin J. and Osprey, Scott M. and Hindley, Neil P. and Halloran, Gemma and Coy, Lawrence and Newman, Paul A. and Butchart, Neal and Bramberger, Martina and Alexander, M. Joan},
+  title = {{Aeolus} wind lidar observations of the 2019/2020 quasi-biennial oscillation disruption with comparison to radiosondes and reanalysis},
+  journal = {Atmospheric Chemistry and Physics}, volume = {24}, pages = {2465--2490}, year = {2024},
+  doi = {10.5194/acp-24-2465-2024}, note = {[C-w]}
+}
+
+% ---------- Generative and ML weather models ----------
+
+@article{price2025gencast,
+  author = {Price, Ilan and Sanchez-Gonzalez, Alvaro and Alet, Ferran and Andersson, Tom R. and El-Kadi, Andrew and Masters, Dominic and Ewalds, Timo and Stott, Jacklynn and Mohamed, Shakir and Battaglia, Peter and Lam, Remi and Willson, Matthew},
+  title = {Probabilistic weather forecasting with machine learning},
+  journal = {Nature}, volume = {637}, pages = {84--90}, year = {2025},
+  doi = {10.1038/s41586-024-08252-9}, note = {[C-w]}
+}
+@article{lam2023graphcast,
+  author = {Lam, Remi and Sanchez-Gonzalez, Alvaro and Willson, Matthew and Wirnsberger, Peter and Fortunato, Meire and others},
+  title = {Learning skillful medium-range global weather forecasting},
+  journal = {Science}, volume = {382}, pages = {1416--1421}, year = {2023},
+  doi = {10.1126/science.adi2336}, note = {[C-w]}
+}
+@article{bi2023pangu,
+  author = {Bi, Kaifeng and Xie, Lingxi and Zhang, Hengheng and Chen, Xin and Gu, Xiaotao and Tian, Qi},
+  title = {Accurate medium-range global weather forecasting with {3D} neural networks},
+  journal = {Nature}, volume = {619}, pages = {533--538}, year = {2023},
+  doi = {10.1038/s41586-023-06185-3}, note = {[C-w]}
+}
+@article{bodnar2025aurora,
+  author = {Bodnar, Cristian and Bruinsma, Wessel P. and Lucic, Ana and Stanley, Megan and others},
+  title = {A foundation model for the {Earth} system},
+  journal = {Nature}, volume = {641}, pages = {1180--1187}, year = {2025},
+  doi = {10.1038/s41586-025-09005-y}, note = {[C-w]}
+}
+@misc{pathak2022fourcastnet,
+  author = {Pathak, Jaideep and Subramanian, Shashank and Harrington, Peter and Raja, Sanjeev and Chattopadhyay, Ashesh and others},
+  title = {{FourCastNet}: A Global Data-driven High-resolution Weather Model using Adaptive {Fourier} Neural Operators},
+  year = {2022}, url = {https://arxiv.org/abs/2202.11214}, note = {[C-w]}
+}
+@misc{bonev2023sfno,
+  author = {Bonev, Boris and Kurth, Thorsten and Hundt, Christian and Pathak, Jaideep and Baust, Maximilian and Kashinath, Karthik and Anandkumar, Anima},
+  title = {Spherical {Fourier} Neural Operators: Learning Stable Dynamics on the Sphere},
+  year = {2023}, url = {https://arxiv.org/abs/2306.03838}, note = {[C-w]}
+}
+@misc{couairon2024archesweather,
+  author = {Couairon, Guillaume and Singh, Renu and Charantonis, Anastase and Lessig, Christian and Monteleoni, Claire},
+  title = {{ArchesWeather} \& {ArchesWeatherGen}: a deterministic and generative model for efficient {ML} weather forecasting},
+  year = {2024}, url = {https://arxiv.org/abs/2412.12971}, note = {[C-w]}
+}
+@article{kochkov2024neural,
+  author = {Kochkov, Dmitrii and Yuval, Janni and Langmore, Ian and Norgaard, Peter and Smith, Jamie and others},
+  title = {Neural general circulation models for weather and climate},
+  journal = {Nature}, volume = {632}, pages = {1060--1066}, year = {2024},
+  doi = {10.1038/s41586-024-07744-y}, note = {[C-w]}
+}
+@misc{wattmeyer2023ace,
+  author = {Watt-Meyer, Oliver and Dresdner, Gideon and McGibbon, Jeremy and Clark, Spencer K. and Henn, Brian and others},
+  title = {{ACE}: A fast, skillful learned global atmospheric model for climate prediction},
+  year = {2023}, url = {https://arxiv.org/abs/2310.02074}, note = {[C-w]}
+}
+@misc{wattmeyer2024ace2,
+  author = {Watt-Meyer, Oliver and Henn, Brian and McGibbon, Jeremy and Clark, Spencer K. and Kwa, Anna and Perkins, W. Andre and Wu, Elynn and Harris, Lucas and Bretherton, Christopher S.},
+  title = {{ACE2}: Accurately learning subseasonal to decadal atmospheric variability and forced responses},
+  year = {2024}, url = {https://arxiv.org/abs/2411.11268}, note = {[C-w]}
+}
+@misc{chen2023fuxi,
+  author = {Chen, Lei and Zhong, Xiaohui and Zhang, Feng and Cheng, Yuan and Xu, Yinghui and Qi, Yuan and Li, Hao},
+  title = {{FuXi}: A cascade machine learning forecasting system for 15-day global weather forecast},
+  year = {2023}, url = {https://arxiv.org/abs/2306.12873}, note = {[C-w]}
+}
+@misc{mardani2023corrdiff,
+  author = {Mardani, Morteza and Brenowitz, Noah and Cohen, Yair and Pathak, Jaideep and Chen, Chieh-Yu and others},
+  title = {Residual Corrective Diffusion Modeling for Km-scale Atmospheric Downscaling},
+  year = {2023}, url = {https://arxiv.org/abs/2309.15214}, note = {[C-w]}
+}
+@misc{pathak2024stormcast,
+  author = {Pathak, Jaideep and Cohen, Yair and Garg, Piyush and Harrington, Peter and Brenowitz, Noah and others},
+  title = {Kilometer-Scale Convection Allowing Model Emulation using Generative Diffusion Modeling},
+  year = {2024}, url = {https://arxiv.org/abs/2408.10958}, note = {[C-w]}
+}
+@article{mahesh2025hens,
+  author = {Mahesh, Ankur and Collins, William D. and Bonev, Boris and Brenowitz, Noah and Cohen, Yair and others},
+  title = {Huge ensembles -- Part 1: Design of ensemble weather forecasts using spherical {Fourier} neural operators},
+  journal = {Geoscientific Model Development}, volume = {18}, pages = {5575--5603}, year = {2025},
+  doi = {10.5194/gmd-18-5575-2025}, note = {[C-w]}
+}
+@misc{martin2025longrange,
+  author = {Martin, Scott A. and Brenowitz, Noah and Durran, Dale and Pritchard, Michael},
+  title = {Long-Range Distillation: Distilling 10,000 Years of Simulated Climate into Long Timestep {AI} Weather Models},
+  year = {2025}, url = {https://arxiv.org/abs/2512.22814}, note = {[C-w]}
+}
+@article{richardson1981stochastic,
+  author = {Richardson, C. W.},
+  title = {Stochastic simulation of daily precipitation, temperature, and solar radiation},
+  journal = {Water Resources Research}, volume = {17}, number = {1}, pages = {182--190}, year = {1981},
+  doi = {10.1029/WR017i001p00182}, note = {[C-w]}
+}
+@misc{wang2024intelligent,
+  author = {Wang, Zhaoan and Xiao, Shaoping and Wang, Jun and Parab, Ashwin and Patel, Shivam},
+  title = {Intelligent Agricultural Management Considering {N2O} Emission and Climate Variability with Uncertainties},
+  year = {2024}, url = {https://arxiv.org/abs/2402.08832}, note = {[C-w]}
+}

@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balloon band levels</title>
+<meta name="claude:search" content="A cross-section of the atmosphere from the ground to 36 km showing the 18 ERA5 model levels a fine-tuned wind generator will output for a stratospheric balloon, next to the generator's original pressure levels. Familiar things are drawn at their real heights: Everest, airliners, thunderstorm tops, a superpressure balloon, a U-2, a weather balloon. A second strip is drawn to true scale to compare the band's thickness with a grid cell and the 50 km station-keeping radius. Includes a table of every level's pressure and altitude.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a clear science-museum wall panel, calm and exact.
+   IDEA: an atmospheric sounding chart, a slice of sky from ground to 36 km.
+   PICTURE: the sky cross-section with the 18 band lines glowing coral, things that fly drawn at their heights.
+   COLOUR and TYPE: sky blues deepening to night, one coral accent for our band; Barlow + Barlow Semi Condensed.
+   LAYOUT: title, big slice, true-scale strip, then level tables. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#050b18);--ink:light-dark(#0b1630,#e8eefb);--soft:light-dark(#4a5875,#9fb0cf);
+ --rule:light-dark(#dfe6f0,#1b2a48);--band:#ff6b4a;--card:light-dark(#f3f6fa,#0b1528);
+ --sky0:light-dark(#6fb3f0,#1c4778);--sky1:light-dark(#2c63c0,#0d2652);--sky2:light-dark(#0c1f52,#030a1c);
+ --ground:light-dark(#3d6b45,#1f3a26)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 10px;text-wrap:balance;font-weight:700}
+h2{font-size:26px;line-height:1.15;margin:0 0 8px;font-weight:700}
+.lede{max-width:68ch;color:var(--soft);margin:0}
+.lede b{color:var(--ink)}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+#sky{height:clamp(560px,78vh,760px);border-radius:14px;overflow:hidden;margin-top:22px}
+#strip{height:190px;margin-top:14px}
+.tip{position:absolute;pointer-events:none;background:var(--bg);color:var(--ink);border:1px solid var(--rule);
+ border-radius:8px;padding:6px 10px;font:600 14px/1.35 'Barlow Semi Condensed',sans-serif;opacity:0;transition:opacity .12s;white-space:nowrap}
+figcaption,.note{color:var(--soft);font-size:14px;margin-top:8px;max-width:80ch}
+.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font:600 13px 'Barlow Semi Condensed',sans-serif;color:var(--soft)}
+tr.hit td{background:color-mix(in srgb,var(--band) 18%,transparent)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--band);margin-right:6px}
+ul.fly{list-style:none;padding:0;margin:0}ul.fly li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--rule)}
+ul.fly span:last-child{white-space:nowrap;color:var(--soft);font-variant-numeric:tabular-nums}
+a{color:inherit}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>Where our wind generator's 18 new levels sit</h1>
+<p class="lede">Fine-tuned cBottle will output wind on <b>ERA5 model levels 49–66: 14.4 to 20.3 km up, 134 to 53 hPa</b>, the slice of sky where a superpressure balloon steers. cBottle on its own has just one level there (50 hPa, the dashed line at the top of the band). Hover or tap a coral line to see that level.</p>
+<figure style="margin:0">
+ <div class="fig" id="sky"><svg id="s" role="img" aria-label="Atmosphere cross-section from 0 to 36 km with the 18 band levels between 14.4 and 20.3 km"></svg><div class="tip" id="tip"></div></div>
+ <figcaption>Altitudes from ECMWF's L137 table (1976 standard atmosphere, surface 1013 hPa). Real heights shift by a few hundred metres with weather and latitude. Object heights are typical values. Horizontal positions are just for layout.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>The same slice at true scale</h2>
+<p class="lede">Width and height share one scale here. The whole band is about 6 km thick. One cell of the generator's grid is about 100 km wide, 17 times the band's thickness, and the station the balloon must hold is a 50 km radius.</p>
+<div class="fig" id="strip"><svg id="t" role="img" aria-label="True-scale strip: the 6 km band is a thin sliver beside a 100 km grid cell and a 100 km wide station-keeping circle"></svg></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap grid">
+<div>
+<h2>The 18 band levels</h2>
+<div class="scroll"><table id="lv"><thead><tr><th>Model level</th><th>Pressure (hPa)</th><th>Altitude (km)</th><th>Gap above (m)</th></tr></thead><tbody></tbody></table></div>
+<p class="note">Spacing grows slowly from 340 m at the bottom to 400 m at the top. Each level gives wind east (u) and wind north (v): 36 new output channels.</p>
+</div>
+<div>
+<h2>cBottle's original levels</h2>
+<table id="pl"><thead><tr><th>Pressure</th><th>Altitude (km, ≈)</th><th>In the band?</th></tr></thead><tbody></tbody></table>
+<p class="note">Standard-atmosphere heights. cBottle also outputs 13 surface fields.</p>
+<h2 style="margin-top:28px">What else lives up here</h2>
+<ul class="fly" id="fly"></ul>
+</div>
+</div></section>
+
+<script>
+{
+const L=[[49,52.86,20.29],[50,56.26,19.89],[51,59.77,19.50],[52,63.42,19.13],[53,67.19,18.76],[54,71.12,18.39],[55,75.20,18.04],[56,79.45,17.69],[57,83.88,17.34],[58,88.51,17.00],[59,93.35,16.66],[60,98.42,16.32],[61,103.71,15.99],[62,109.24,15.66],[63,115.02,15.33],[64,121.05,15.00],[65,127.35,14.68],[66,133.92,14.36]];
+const P=[[1000,0.11],[850,1.46],[700,3.01],[500,5.57],[300,9.16],[200,11.78],[50,20.58],[10,31.06]];
+const FLY=[["Mount Everest summit","8.8 km"],["Airliners cruising","10–12 km"],["Tropopause, mid-latitudes","≈11 km"],["Tropopause, tropics","≈17 km"],["Tallest thunderstorm tops (tropics)","up to ≈16–18 km"],["Superpressure balloons (Loon, BLE)","≈15–20 km"],["Armstrong limit (blood would boil)","≈19 km"],["U-2 spy plane ceiling","≈21 km"],["Ozone layer (most of it)","≈15–35 km"],["Weather balloons burst","≈30–35 km"]];
+const $=id=>document.getElementById(id);
+$('lv').tBodies[0].innerHTML=L.map((r,i)=>`<tr data-i="${i}"><td><span class="sw"></span>${r[0]}</td><td>${r[1].toFixed(1)}</td><td>${r[2].toFixed(2)}</td><td>${i?Math.round((L[i-1][2]-r[2])*1000):'–'}</td></tr>`).join('');
+$('pl').tBodies[0].innerHTML=P.map(r=>`<tr><td>${r[0]} hPa</td><td>${r[1].toFixed(1)}</td><td>${r[0]===50?'top edge':'no'}</td></tr>`).join('');
+$('fly').innerHTML=FLY.map(f=>`<li><span>${f[0]}</span><span>${f[1]}</span></li>`).join('');
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const TOP=36;
+const lab=(x,y,t,o={})=>`<text x="${x}" y="${y}" fill="${o.fill||'#fff'}" font-size="${o.size||13}" font-family="'Barlow Semi Condensed',sans-serif" font-weight="${o.w||600}" text-anchor="${o.a||'start'}" stroke="rgba(3,10,30,.55)" stroke-width="3" paint-order="stroke">${t}</text>`;
+const s=$('s'),tip=$('tip'),sky=$('sky');
+let hit=-1;
+function draw(){
+ const W=s.clientWidth,H=s.clientHeight,narrow=W<560;
+ const base=H-46,top=16,y=km=>base-(km/TOP)*(base-top),ax=narrow?34:44;
+ let g=`<defs><linearGradient id="sg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${css('--sky0')}"/><stop offset=".5" stop-color="${css('--sky1')}"/><stop offset="1" stop-color="${css('--sky2')}"/></linearGradient>
+ <linearGradient id="oz" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9f3ff" stop-opacity="0"/><stop offset="1" stop-color="#b9f3ff" stop-opacity=".22"/></linearGradient></defs>
+ <rect width="${W}" height="${H}" fill="url(#sg)"/>`;
+ // ozone strip on the right
+ g+=`<rect x="${W*.86}" y="${y(35)}" width="${W*.14}" height="${y(15)-y(35)}" fill="url(#oz)"/>`;
+ if(!narrow)g+=lab(W-10,y(34.2),'ozone layer',{a:'end',size:12});
+ // km grid
+ for(let k=0;k<=35;k+=5){g+=`<line x1="${ax}" x2="${W}" y1="${y(k)}" y2="${y(k)}" stroke="#fff" stroke-opacity=".10"/>`+lab(ax-6,y(k)+4,k+(k?'':' km'),{a:'end',size:12,w:500})}
+ // band glow
+ g+=`<rect x="${ax}" y="${y(20.29)-6}" width="${W-ax}" height="${y(14.36)-y(20.29)+12}" fill="${css('--band')}" fill-opacity=".14"/>`;
+ // thunderstorm (cumulonimbus with anvil)
+ const cx=W*(narrow?.62:.55),cw=Math.min(150,W*.2);
+ g+=`<path d="M${cx-cw*.35} ${y(1.2)} C${cx-cw*.45} ${y(6)},${cx-cw*.2} ${y(12)},${cx-cw*.15} ${y(14.6)} L${cx-cw} ${y(16)} Q${cx} ${y(17.4)} ${cx+cw} ${y(16)} L${cx+cw*.18} ${y(14.6)} C${cx+cw*.25} ${y(12)},${cx+cw*.45} ${y(6)},${cx+cw*.35} ${y(1.2)} Z" fill="#fff" fill-opacity=".82"/>`;
+ g+=`<path d="M${cx-cw*.35} ${y(1.2)} C${cx-cw*.45} ${y(6)},${cx-cw*.2} ${y(12)},${cx-cw*.15} ${y(14.6)} L${cx} ${y(14.6)} L${cx} ${y(1.2)} Z" fill="#9db4cf" fill-opacity=".5"/>`;
+ g+=lab(cx,y(5),narrow?'storm':'thunderstorm',{a:'middle',fill:'#0b1630',size:12}).replace('stroke="rgba(3,10,30,.55)"','stroke="none"');
+ // ground and Everest
+ g+=`<path d="M0 ${base} Q${W/2} ${base-14} ${W} ${base} L${W} ${H} L0 ${H} Z" fill="${css('--ground')}"/>`;
+ const ex=W*(narrow?.2:.17);
+ g+=`<path d="M${ex-70} ${base-6} L${ex-12} ${y(6.2)} L${ex} ${y(8.85)} L${ex+20} ${y(7.1)} L${ex+80} ${base-6} Z" fill="#6f7f8f"/><path d="M${ex-12} ${y(6.2)} L${ex} ${y(8.85)} L${ex+20} ${y(7.1)} L${ex+8} ${y(7.4)} Z" fill="#fff"/>`;
+ g+=lab(ex+26,y(8.85)+4,'Everest 8.8 km');
+ // airliner
+ const px=W*(narrow?.3:.32),py=y(11);
+ g+=`<path d="M${px-22} ${py} L${px+22} ${py} L${px+28} ${py-3} L${px+22} ${py-4} L${px-18} ${py-3} Z M${px-4} ${py-2} L${px-14} ${py+9} L${px-8} ${py+9} L${px+6} ${py-2} Z M${px-18} ${py-3} L${px-24} ${py-10} L${px-19} ${py-10} L${px-12} ${py-3} Z" fill="#fff"/>`;
+ g+=lab(px+34,py+4,narrow?'airliner 11 km':'airliners 10–12 km');
+ // U-2
+ const ux=W*(narrow?.3:.4),uy=y(21.2);
+ g+=`<path d="M${ux-14} ${uy} L${ux+16} ${uy} L${ux+20} ${uy-2} L${ux-12} ${uy-2} Z M${ux-30} ${uy-1} L${ux+28} ${uy-1} L${ux+28} ${uy} L${ux-30} ${uy} Z" fill="#20242c"/>`;
+ g+=lab(ux+34,uy+4,'U-2 ≈21 km');
+ // weather balloon
+ const wx=W*(narrow?.7:.76),wy=y(33);
+ g+=`<circle cx="${wx}" cy="${wy}" r="11" fill="#fff" fill-opacity=".92"/><line x1="${wx}" y1="${wy+11}" x2="${wx}" y2="${wy+30}" stroke="#fff" stroke-opacity=".8"/><rect x="${wx-3}" y="${wy+30}" width="6" height="5" fill="#fff"/>`;
+ g+=lab(wx+(narrow?-16:18),wy+4,narrow?'burst ≈33':'weather balloon bursts ≈30–35 km',{a:narrow?'end':'start'});
+ // cBottle pressure levels
+ for(const [p,k] of P){if(k<0.5)continue;const yy=y(k);
+  g+=`<line x1="${ax}" x2="${W}" y1="${yy}" y2="${yy}" stroke="#fff" stroke-opacity="${p===50?.95:.5}" stroke-dasharray="6 5" stroke-width="${p===50?1.6:1}"/>`;
+  g+=lab(W-10,yy-5,`cBottle ${p} hPa`,{a:'end',size:12,w:500});}
+ // band levels
+ L.forEach((r,i)=>{const yy=y(r[2]);g+=`<line x1="${ax}" x2="${W}" y1="${yy}" y2="${yy}" stroke="${css('--band')}" stroke-width="${i===hit?3:1.4}"/>`});
+ // balloon in the band
+ const bx=W*(narrow?.82:.68),by=y(17.6);
+ g+=`<ellipse cx="${bx}" cy="${by-16}" rx="20" ry="17" fill="#f4f6fa"/><ellipse cx="${bx-6}" cy="${by-21}" rx="6" ry="5" fill="#fff"/><line x1="${bx}" y1="${by+1}" x2="${bx}" y2="${by+16}" stroke="#f4f6fa"/><rect x="${bx-5}" y="${by+16}" width="10" height="7" rx="1" fill="#f4f6fa"/>`;
+ if(!narrow)g+=lab(bx+26,by-12,'superpressure balloon');
+ // band labels on the left
+ const bxl=ax+8;
+ g+=lab(bxl,y(20.29)-10,narrow?'L49 · 20.3 km':'level 49 · 20.3 km · 53 hPa',{fill:'#ffd9cf'});
+ g+=lab(bxl,y(14.36)+18,narrow?'L66 · 14.4 km':'level 66 · 14.4 km · 134 hPa',{fill:'#ffd9cf'});
+ g+=lab(bxl,y(17.3)+4,narrow?'18 levels':'our 18 levels, ≈350 m apart',{fill:'#fff',size:narrow?13:15,w:700});
+ // tropopause ticks
+ g+=`<line x1="${ax}" x2="${ax+18}" y1="${y(17)}" y2="${y(17)}" stroke="#fff"/><line x1="${ax}" x2="${ax+18}" y1="${y(11)}" y2="${y(11)}" stroke="#fff"/>`;
+ g+=lab(ax+22,y(11)-6,narrow?'tropopause, mid-lat':'tropopause, mid-latitudes ≈11 km',{size:12,w:500});
+ s.innerHTML=g;
+ s._y=y;s._ax=ax;
+}
+const ro=new ResizeObserver(draw);ro.observe(s);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+function pick(e){
+ const b=s.getBoundingClientRect(),yy=e.clientY-b.top,y=s._y;if(!y)return;
+ let best=-1,d=9;L.forEach((r,i)=>{const dd=Math.abs(y(r[2])-yy);if(dd<d){d=dd;best=i}});
+ if(best!==hit){hit=best;draw();document.querySelectorAll('#lv tr').forEach(tr=>tr.classList.toggle('hit',+tr.dataset.i===hit))}
+ if(hit<0){tip.style.opacity=0;return}
+ const r=L[hit];tip.textContent=`Level ${r[0]} · ${r[2].toFixed(2)} km · ${r[1].toFixed(1)} hPa`;
+ const x=Math.min(Math.max(e.clientX-b.left+14,8),b.width-tip.offsetWidth-8);
+ tip.style.left=x+'px';tip.style.top=(y(r[2])-38)+'px';tip.style.opacity=1;
+}
+sky.addEventListener('pointermove',pick);sky.addEventListener('pointerdown',pick);
+sky.addEventListener('pointerleave',()=>{hit=-1;tip.style.opacity=0;draw();document.querySelectorAll('#lv tr.hit').forEach(t=>t.classList.remove('hit'))});
+// true-scale strip
+const t=$('t');
+function strip(){
+ const W=t.clientWidth,H=t.clientHeight,span=W<560?260:520,k=W/span,base=H-34,y=km=>base-km*k;
+ let g=`<rect x="0" y="${y(36)}" width="${W}" height="${36*k}" fill="${css('--sky1')}" fill-opacity=".9"/>`;
+ g+=`<rect x="0" y="${y(20.29)}" width="${W}" height="${(20.29-14.36)*k}" fill="${css('--band')}"/>`;
+ g+=`<rect x="0" y="${base}" width="${W}" height="6" fill="${css('--ground')}"/>`;
+ const c0=W*.08,cw=102*k;
+ g+=`<rect x="${c0}" y="${y(20.29)}" width="${cw}" height="${(20.29-14.36)*k}" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+ g+=`<line x1="${c0}" x2="${c0+cw}" y1="${base+16}" y2="${base+16}" stroke="var(--ink)"/><line x1="${c0}" x2="${c0}" y1="${base+11}" y2="${base+21}" stroke="var(--ink)"/><line x1="${c0+cw}" x2="${c0+cw}" y1="${base+11}" y2="${base+21}" stroke="var(--ink)"/>`;
+ g+=`<text x="${c0+cw/2}" y="${base+31}" text-anchor="middle" fill="var(--ink)" font-size="13" font-family="'Barlow Semi Condensed'">one grid cell ≈100 km</text>`;
+ const s0=c0+cw+W*.1,sw=100*k;
+ if(s0+sw<W-4){
+  g+=`<line x1="${s0}" x2="${s0+sw}" y1="${base+16}" y2="${base+16}" stroke="var(--ink)" stroke-dasharray="4 3"/><circle cx="${s0+sw/2}" cy="${y(17.3)}" r="3" fill="#fff"/>`;
+  g+=`<text x="${s0+sw/2}" y="${base+31}" text-anchor="middle" fill="var(--ink)" font-size="13" font-family="'Barlow Semi Condensed'">station: 50 km radius</text>`;}
+ g+=`<text x="${W-6}" y="${y(36)-6}" text-anchor="end" fill="var(--soft)" font-size="13" font-family="'Barlow Semi Condensed'">${span} km wide, 36 km tall, same scale · coral = the 6 km band</text>`;
+ t.innerHTML=g;
+}
+const ro2=new ResizeObserver(strip);ro2.observe(t);
+}
+</script>
+</body>
+</html>

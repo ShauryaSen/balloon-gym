@@ -198,7 +198,7 @@ def interactions_figure(r: dict, out: Path) -> None:
 YELLOW = "#eda100"  # categorical slot 4: four lines pass the adjacent-pair checks, and a legend names each
 MODELS = (("simplex", "BLE simplex noise", BLUE), ("gp_ble", "BLE's GP", ORANGE), ("gp_fitted", "our GP, fitted to ERA5", AQUA),
           ("persistence_scaled", "real: the wind 24 h earlier, rescaled", YELLOW))
-MARKS = ((1.05, "BLE's size"), (3.5, "Loon 12 h forecast\n(BLE code comment)"), (5.0, "day-old forecast\n(measured here)"))
+MARKS: tuple = ()  # reference sizes, removed 2026-11-20 until each has a measured or published source
 
 
 def errors_figure(r: dict, out: Path) -> bool:

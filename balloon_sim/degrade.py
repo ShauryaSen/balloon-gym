@@ -278,6 +278,12 @@ def errors(truth: WindField, copy: WindField, lat_band: tuple[float, float]) -> 
     return {"wind_error_ms": float(jnp.sqrt(jnp.mean(wrong**2))), "level_difference_error_ms": float(jnp.sqrt(jnp.mean(steer**2)))}
 
 
+def reach(kernel: BeliefConfig, factor: float) -> BeliefConfig:
+    """The kernel with how far its errors stay related sideways and in time scaled by `factor`. Altitude is kept,
+    so the level-to-level structure the balloon steers on is unchanged (the reach test, 2026-11-19)"""
+    return dataclasses.replace(kernel, horizontal_km=kernel.horizontal_km * factor, hours=kernel.hours * factor)
+
+
 # --- by name ----------------------------------------------------------------------------------------------------
 
 COPIES = ("truth", "levels", "frames", "grid", "offset", "offset_altitude", "random", "random_altitude", "persistence")
@@ -290,6 +296,10 @@ def copy(name: str, truth: WindField, key: jax.Array, kernel: BeliefConfig, size
     only the wrong copies read it"""
     kind, _, setting = name.partition(":")
     if kind in ERROR_MODELS:
+        if setting:  # "gp_fitted:0.5": the fitted GP with its sideways and time reach times 0.5, altitude kept
+            if kind != "gp_fitted":
+                raise ValueError(f"only gp_fitted takes a reach factor, not {kind}")
+            kernel = reach(kernel, float(setting))
         return error_model(kind, truth, key, kernel, size, lat_band, earlier)
     if kind == "truth":
         return truth

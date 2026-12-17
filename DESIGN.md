@@ -314,6 +314,31 @@ How well can a balloon controller do as the wind forecast gets worse, compared t
     is its posterior standard deviation. Training launches use seeds from 100,000 up; the 32 test seeds never.
     **Go/no-go**, on the true wind with readings on, 5 training seeds: the mean TWR50 must beat greedy and close
     at least half of the gap from coast to MPC. Failing it is reported as a result, and no RL fidelity sweep runs.
+    **Result** (2026-11-18, `docs/qrdqn-results-2026-11-18.md`): passed. Setup C (learning rate 5e-5, 3 x 256),
+    chosen on validation over BLE's own (A, lr 2e-6, 8 x 600) by 0.315 to 0.310, scores 0.315 (sd 0.012, 5 seeds)
+    on test against greedy 0.271 and the bar 0.187.
+58. **The fidelity sweep runs with readings on, for MPC and RL alike** (decided 2026-11-18 by Shaurya). A real
+    controller corrects its forecast with what it measures (BLE's does, with a GP), so a sweep without readings
+    overstates the loss. The readings-off rows stay as the "copy alone" reference.
+    - The copies are the reported ones: 6 level counts, 5 frame spacings, 3 grids, 4 error models x 5 sizes.
+      The day-old forecast's own row is the readings arm's forecast_measured. The climb and horizon arms and the
+      constructed shapes are not rerun.
+    - MPC: the copy is its forecast; the belief corrects it with readings from the true wind, using the K of that
+      copy's own error, measured on the eight other summer weeks (truth minus the copy) and fitted as in
+      decision 55, but keeping each level's error size (a copy's kept level has none). sigma is the copy's own
+      RMS error there. Sideways and time stay stationary, which a copy that keeps every k-th grid point or frame
+      is not (assumed adequate, unverified; the time fit is poor for frames:3 to 12). Checks: the scaled
+      day-old error gives back decision 55's K (1,055 / 715 km, 10.8 h); BLE's GP gives back its 357 km scale.
+    - RL: **the copy is the simulator** (Shaurya's choice over "the copy is the forecast"). Each policy trains
+      entirely inside the copy and flies in the true wind with the real day-old forecast. The simulator's
+      forecast is the copy minus the real day-old error field, so the forecast error is the same in every copy
+      and the same as the real one, and only the wind differs; this is how BLE builds a simulator (forecast =
+      simulated wind + an error field). Without it, a copy's forecast would equal its wind and readings would
+      carry nothing. Checkpoints are chosen on validation flown inside the copy, as a simulator user would;
+      validation in the true wind is logged and chooses nothing. Setup C, 40M transitions, 5 seeds per copy; the
+      truth's runs are the go/no-go's. Three runs share a GPU (measured 1.6x the throughput of one).
+    - MPC and RL then answer different questions (how wrong may the forecast be / how wrong may the training
+      simulator be) and are reported side by side, not as one number.
 
 ## Open
 

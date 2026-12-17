@@ -19,6 +19,12 @@ point in the launch band, divided by the mean square error there:
 
 Correlations are vector ones, u and v pooled, except u with v. Each record gives one set; the output keeps every
 record's set, so the spread across weeks is the variance (measured, not assumed).
+
+--copy measures a simulator copy's error instead (truth minus the copy, balloon_sim.degrade.copy, with --size in
+m/s for the error models), for the readings-on fidelity sweep (2026-11-18): each copy's belief gets the K of its
+own error. Copies that keep only some levels have no error at the kept ones, where a correlation is 0 / 0, so
+the output also carries `level_cov`, the level-by-level covariance per component (bottom to top), which keeps
+each level's own error size. --skip-direction leaves out the along/across part, which no fit reads.
 """
 
 import argparse
@@ -30,6 +36,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import jax
+
+from balloon_sim import degrade
+from balloon_sim.config import BeliefConfig
 from balloon_sim.wind import load_record
 
 BAND = (-10.0, 10.0)
@@ -39,9 +49,11 @@ MAX_HOURS = 36
 DISTANCE_BINS_KM = np.arange(0.0, 1900.0, 150.0)
 
 
-def error_field(path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+def error_field(path: str, copy: str | None = None, size: float = 0.0, key: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
     """(t, alt, lat, lon, 2) error with the seam column dropped, the truth, lat and altitudes"""
     truth, forecast = load_record(path), load_record(path, "forecast_")
+    if copy is not None:
+        forecast = degrade.copy(copy, truth, jax.random.PRNGKey(key), BeliefConfig(), size, forecast, BAND)
     uv, fc = np.asarray(truth.uv)[..., :-1, :], np.asarray(forecast.uv)[..., :-1, :]
     error = uv - fc
     error = error - error.mean(axis=(0, 2, 3), keepdims=True)  # each level's mean taken off: K is about the spread
@@ -50,11 +62,12 @@ def error_field(path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarr
 
 
 def correlation(a: np.ndarray, b: np.ndarray) -> float:
-    return float(np.sum(a * b) / np.sqrt(np.sum(a * a) * np.sum(b * b)))
+    norm = np.sqrt(np.sum(a * a) * np.sum(b * b))
+    return float(np.sum(a * b) / norm) if norm > 0 else 0.0  # no error at one end (a kept level): uncorrelated
 
 
-def measure(path: str) -> dict:
-    e, uv, lat, alt, step = error_field(path)
+def measure(path: str, copy: str | None = None, size: float = 0.0, key: int = 0, direction: bool = True) -> dict:
+    e, uv, lat, alt, step = error_field(path, copy, size, key)
     rows = np.where((lat >= BAND[0]) & (lat <= BAND[1]))[0]
     out: dict = {"record": Path(path).name, "rms_ms": float(np.sqrt(np.mean(e[:, :, rows] ** 2)))}
     here = e[:, :, rows]
@@ -77,6 +90,10 @@ def measure(path: str) -> dict:
     for i in range(len(alt_up)):
         out["up"].append([[float(alt_up[j] - alt_up[i]), correlation(e_up[:, i], e_up[:, j])] for j in range(i, len(alt_up))])
         out["down"].append([[float(alt_up[i] - alt_up[j]), correlation(e_up[:, i], e_up[:, j])] for j in range(i, -1, -1)])
+    flat = np.moveaxis(e_up, 1, 0).reshape(len(alt_up), -1)  # (levels, everything else), u and v pooled
+    out["level_cov"] = (flat @ flat.T / flat.shape[1]).tolist()
+    if not direction:
+        return out
 
     # along and across the true wind at the first point
     wind = uv[:, :, rows]
@@ -109,10 +126,13 @@ def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("records", nargs="+")
     ask.add_argument("--out", default="results/error-covariance.json")
+    ask.add_argument("--copy", help="measure this copy's error (balloon_sim.degrade.copy) instead of the day-old forecast's")
+    ask.add_argument("--size", type=float, default=0.0, help="the copy's size in m/s, for the error models")
+    ask.add_argument("--skip-direction", action="store_true")
     a = ask.parse_args()
     results = []
-    for path in a.records:
-        results.append(measure(path))
+    for i, path in enumerate(a.records):
+        results.append(measure(path, a.copy, a.size, key=i, direction=not a.skip_direction))
         r = results[-1]
         print(f"{r['record']}: RMS {r['rms_ms']:.2f} m/s; east 222 km {r['east'][1]:.2f}, north {r['north'][1]:.2f}, "
               f"9 h {np.interp(9, r['hours'], r['time']):.2f}", flush=True)

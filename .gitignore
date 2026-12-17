@@ -3,3 +3,4 @@ __pycache__/
 results/*
 !results/rows-*.jsonl
 records/
+video/

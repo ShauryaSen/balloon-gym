@@ -1,0 +1,211 @@
+% BalloonGym writing outline. Replace each \prompt{...} with your own text.
+% Set \outlinefalse after writing the cover, abstract and sections.
+\documentclass[10pt]{article}
+\usepackage{rlj}
+\usepackage{graphicx,booktabs}
+\newif\ifoutline
+\outlinetrue
+\definecolor{promptink}{HTML}{314B63}
+\definecolor{teal}{HTML}{006959}
+\newcommand{\prompt}[1]{\ifoutline\par\smallskip\noindent{\color{promptink}#1}\par\smallskip\fi}
+\newcommand{\budget}[1]{\ifoutline{\small\sffamily\color{teal}\textbf{#1}}\par\fi}
+\newcommand{\papername}{BalloonGym: A Shared Test of Generalization for Balloon Control}
+\title{\papername}
+\setrunningtitle{BalloonGym}
+\author{}\emails{}\affiliations{}
+\keywords{balloon control, reinforcement learning, generalization, wind generation}
+% Fill these in last. RLJ expects a contribution and its context in each pair.
+\summary{[Question, common test, strongest measured answer.]}
+\contribution{What can another researcher train on their own winds and score?}{What does this add beside the Balloon Learning Environment?}
+\contribution{Which change in wind information affected control, and by how much?}{Give the controller, dates, task and limits of this evidence.}
+
+\begin{document}
+\ifoutline
+  \nolinenumbers
+  \setlength{\intextsep}{8pt}
+  \setlength{\textfloatsep}{8pt}
+  \setlength{\parskip}{2pt}
+  \fancyhead[L]{\sffamily\small BalloonGym \quad / \quad Writing outline}
+  \fancyhead[R]{\sffamily\small December 2026 \quad / \quad Internal}
+  \noindent{\Large\bfseries\raggedright\papername\par}
+  \medskip
+  \budget{Replace the blue prompts with your text. Page budgets are for the full paper.}
+\else
+  \makeCover\maketitle
+  \begin{abstract}
+  [One paragraph. Write this after selecting the results.]
+  \end{abstract}
+\fi
+
+\section{Introduction}
+\budget{1 page \quad / \quad Does a controller trained on one kind of wind still steer in weather it has not seen?}
+\prompt{Open on one decision. At 16.15 km in Figure~\ref{fig:layers}a, both endpoints say the balloon drifts east. The full profile says west.}
+\prompt{Balloons steer only by changing height. Simulators differ in the winds they offer at each height. State the question as generalization: train on any winds, fly the same historical launches.}
+\prompt{Preview three things: the shared test, what wind detail mattered so far, and the generator you are testing. Do not preview a winner.}
+
+\begin{figure}[htbp]
+  \centering\includegraphics[width=\linewidth]{layers/layers.pdf}
+  \caption{Wind detail during training. (a) A selected ERA5 profile at the equator, $60^\circ$W, on 16 July 2021 at 00 UTC. Interpolating between the two endpoints reverses the east--west component near 16 km. (b) Each dot averages 32 new launch sites for one trained controller in the July weather used for training. All controllers fly in the same 18-level wind. Horizontal marks show five-run means.}
+  \label{fig:layers}
+\end{figure}
+
+\section{One test for any training wind}
+\budget{2 pages \quad / \quad What may change, and what stays fixed?}
+\subsection{Why alongside the Balloon Learning Environment?}
+\prompt{Credit what Google's environment (BLE) already gives \citep{ble,loon}: the 50 km station-keeping task, its score, a detailed balloon and learned winds. Say BalloonGym sits beside it and why, using Table~\ref{tab:beside-ble}. BLE users can pass in their own wind field, so do not claim otherwise.}
+
+\begin{table}[htbp]
+\centering\small
+\caption{What BalloonGym adds beside the Balloon Learning Environment (BLE).}
+\label{tab:beside-ble}
+\begin{tabular}{@{}p{0.16\linewidth}p{0.37\linewidth}p{0.37\linewidth}@{}}
+\toprule
+ & BLE \citep{ble} & BalloonGym transfer test \\
+\midrule
+Training winds & Its learned generator by default. Users can supply another wind field. & Any source saved in one wind-record format. \\
+Standard test & Fixed seeds of simulated winds. & Fixed launches in reconstructed historical weather (ERA5) from 2022. \\
+Balloon & Altitude, power and safety model. & Altitude only, with a climb limit. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\prompt{Comparing with BLE's winds needs care. They cover one local box, and the current learner expects all longitudes. That comparison stays separate until the two are compatible.}
+
+\subsection{The task}
+\prompt{One flight: 48 hours, a choice of up, stay or down every 3 minutes, score the share of 960 moves ending within 50 km of launch (TWR50). The controller sees yesterday's wind corrected by its own readings, and flies in the true wind. Name the controllers: drift, a planner looking 12 hours ahead \citep{mpc} and a learned one (QR-DQN) \citep{qrdqn}.}
+\prompt{Name what the balloon model leaves out before a reader asks: power, day and night, safety layers.}
+
+\section{Which wind detail matters?}
+\budget{2 pages \quad / \quad Diagnose fidelity before building a generator.}
+\prompt{Separate two questions. Training: which winds must the controller practice in? Flight: what must it be told? The initial experiments use 2021 weather on a $2^\circ$ hourly grid and are separate from the 2022 test. Full tables are in Appendix~\ref{app:fidelity}.}
+
+\subsection{Detail during training}
+\prompt{Five controllers per setting, each trained for 40 million steps in one July 2021 record. Every one flies with all 18 heights. In July, two, six and 18 heights gave 16.7\%, 29.3\% and 31.5\% (Figure~\ref{fig:layers}b). Does the pattern survive later weather?}
+% To lead with the chart instead, replace the table below with the
+% following figure and adjust the "Table" reference in the writing prompt.
+% \begin{figure}[htbp]
+%   \centering\includegraphics[width=0.88\linewidth]{transfer/hours.pdf}
+%   \caption{Time near the station in later weather. Each dot averages 96
+%   launches for one trained controller. Lines connect the same training seed.
+%   Every controller flew through the same 18-level winds at evaluation.}
+%   \label{tab:training-layers}
+% \end{figure}
+\input{transfer/transfer.tex}
+\prompt{Read Table~\ref{tab:training-layers} in hours: two heights cost 4.56 hours per 48-hour flight versus 18. The six-height interval runs from 1.68 hours lost to 0.48 gained. Why is that too wide to call six enough?}
+\prompt{The settings were chosen after inspecting July. August helped fit the forecast correction. Does the gap persist in another year? On 384 launches across twelve 2022 windows, the same July controllers averaged 6.66, 10.02 and 10.87 hours near the station for two, six and 18 heights. The 4.21-hour advantage persists across uncertainty checks. The smaller gain over six is sensitive to how runs are paired (Appendix~\ref{app:annual}).}
+
+\subsection{Detail during flight}
+\begin{figure}[htbp]
+  \centering\includegraphics[width=\linewidth]{evidence/station.pdf}
+  \caption{Time near the station across four 48-hour windows in 2021. Each symbol averages 32 matched launches within a date. Black marks give equal weight to each date. (a) The planner sees the retained levels of the actual wind, with intermediate winds interpolated. (b) The planner uses wind from 24 hours earlier, with or without measurements, or sees the actual wind. All launches start at hour zero, unlike August--October in Table~\ref{tab:station-pilot}.}
+  \label{fig:station}
+\end{figure}
+\prompt{Read Figure~\ref{fig:station}b: local readings add 5.38 hours per flight (3.02 to 6.75 across dates). What is still missing compared with perfect wind?}
+\input{pilot/pilot.tex}
+\prompt{Use Table~\ref{tab:station-pilot} for scale. In September: drift 8.2\%, planner 13.0\%, with readings 25.7\%, learned 26.4\%. The last two cannot be ranked. Why can the perfect-wind planner still be beaten?}
+
+\section{Winds at 18 stratospheric heights}
+\budget{1 page \quad / \quad What did we change in the weather generator, and does it look like weather?}
+\prompt{Motivate from the diagnosis. The released generator (cBottle) \citep{cbottle} has only two wind heights near the balloon, at 50 and 200 hPa (about 20.6 and 11.8 km). Its ``original'' records here interpolate between them to 18.}
+\prompt{Explain the tuned version with one schematic. The frozen original produces its own 45 fields. A copy fine-tuned on ERA5 2007--2019 produces one height at a time in the 50 hPa wind channels, told which height. Adjacent heights start from related random noise. Confirm this is the final design before writing.}
+\prompt{Show evidence, not maps alone: how wind changes between adjacent heights, how often it reverses, and jumps where generated blocks join. Use held-out ERA5 as the yardstick. No quality result is claimed yet.}
+
+\section{Do the winds transfer to 2022?}
+\budget{1.5 pages \quad / \quad Same learner, same test, different training winds.}
+\prompt{Introduce Table~\ref{tab:sources}. The first four sources give the learner equal hours of weather. The archive shows what much more ERA5 buys.}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Training winds. Every window lasts 240 hours. All records share one format, a $1^\circ$, 6-hour grid regridded from the source.}
+\label{tab:sources}
+\begin{tabular}{@{}p{0.20\linewidth}p{0.28\linewidth}p{0.44\linewidth}@{}}
+\toprule
+Source & Training windows & Where its winds come from \\
+\midrule
+ERA5, limited & 3: Jan, Apr, Jul 2019 & Historical reconstruction \citep{era5}. \\
+Random field (GP) & 3: same window dates & A fixed mean wind plus smooth random variation. \\
+cBottle, original & 3: same window dates & Released model, two heights interpolated to 18. \\
+cBottle, tuned & 3: same window dates & 18 generated heights. Tuning used ERA5 2007--2019. \\
+ERA5, archive & 312: two per month, 2007--2019 & Historical reconstruction. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\prompt{State the fixed protocol in two sentences. QR-DQN trains for 40 million steps. The same 128 launches in ERA5 2021 pick each run's saved version. The score uses 384 launches in ERA5 2022, 32 in each of twelve 10-day windows starting on the 16th of each month.}
+\prompt{Forecasts are the wind 24 hours earlier for every source. The assumed forecast error used to weigh readings is fixed at 3.2 m/s per component, so no test window sets it. Each source gets five training runs. Report uncertainty over both runs and launches, and fix that method before inspecting the five-source scores.}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Training-source comparison on the same 2022 launches. Scores pending.}
+\label{tab:transfer}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Training winds & TWR50 (\%) [95\% interval] & Difference vs.\ limited ERA5 \\
+\midrule
+ERA5, limited & --- & Reference \\
+Random field (GP) & --- & --- \\
+cBottle, original & --- & --- \\
+cBottle, tuned & --- & --- \\
+ERA5, archive & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\prompt{Once scores exist, answer in order. Does tuned beat original? Does it beat limited ERA5? How close is it to the archive? Write whichever way each comes out, with the paired difference.}
+\prompt{Keep one caveat next to the claim: the tuned generator learned from 13 years of ERA5, so its three windows carry more historical information than three ERA5 windows. A gain would be about compressing an archive, not creating data.}
+
+\section{How far can the historical test be trusted?}
+\budget{Half a page \quad / \quad The yardstick is a reconstruction.}
+\prompt{Grid sensitivity, one July window only: the new export and the earlier one have both east and west winds in 73.9\% and 73.4\% of columns. Mean 24-hour wind change is 6.37 and 6.15 m/s. Six-hour sampling lowers the earlier record's 6.15 to 5.90 m/s. Similar statistics do not show equal controller scores.}
+\prompt{Weather balloons (radiosondes) \citep{igra}: 52 launches, four stations, ten days in July 2021. ERA5 differs by 4.2 m/s RMS vector wind. It keeps 31 of 35 strong east--west reversals but only 10 of 28 north--south ones, mostly judged at two stations. ERA5 already uses these measurements, so this is a consistency check, not independent validation. What does the gap mean for a claim about real flights?}
+
+\section{Beyond holding one point}
+\budget{1 page \quad / \quad Which other missions can the same winds score?}
+\prompt{Station keeping carries the transfer test. Coverage \citep{coverage} and targeted observation \citep{visits} ask a fleet to spread out or arrive on time. Call both provisional: scoring and a hand-written rule exist, but no learned controller and no transfer comparison.}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Pilot of two provisional fleet missions on 32 seeded July 2021 ERA5 launches. Four balloons fly 48 hours in a disk of 500 km radius. Drift holds launch height. Steer chooses heights hourly from a day-old forecast without readings. Differences are paired, with 95\% bootstrap intervals over launches.}
+\label{tab:missions}
+\begin{tabular}{@{}p{0.43\linewidth}rrr@{}}
+\toprule
+Score (\%) & Drift & Steer & Difference \\
+\midrule
+Area coverage: share of the disk within 100 km of a balloon, averaged over time & 6.6 & 11.1 & $+4.5\;[3.1, 5.9]$ \\
+Targeted observation: share of site--time slots visited within 50 km (8 sites, open 6 h in every 12 h) & 4.1 & 9.8 & $+5.7\;[3.2, 8.0]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\prompt{Say what the pilot shows: the scores respond to altitude control on historical winds. It says nothing about learning or generalization. Footprints ignore cloud, daylight and sensors.}
+
+\section{Conclusion}
+\budget{Half a page \quad / \quad What should a benchmark user do differently?}
+\prompt{Given a fixed budget: which wind detail to keep first, what to measure in flight, and whether generated training winds earned a place. Leave the last answer open until Table~\ref{tab:transfer} is filled.}
+\ifoutline
+\medskip\hrule\medskip
+\budget{WRITE THE COVER LAST}
+\prompt{One contribution for the shared test, one for the strongest controlled experiment. Add a generator claim only if Table~\ref{tab:transfer} supports it. Fill the summary, contribution and abstract fields in the source.}
+\else
+% Keep the citations you use in the paper and delete this line before submission.
+\nocite{loon,ble,era5,mpc,qrdqn,coverage,visits,cbottle,igra}
+\fi
+\subsubsection*{Data attribution}
+Contains modified Copernicus Climate Change Service information (ERA5, 2019, 2021 and 2022). Neither the European Commission nor ECMWF is responsible for any use of this information.
+\bibliographystyle{rlj}
+\bibliography{references}
+
+\appendix
+\beginSupplementaryMaterials
+\input{fidelity/appendix.tex}
+\clearpage
+\section{Training heights on twelve weather windows}\label{app:annual}
+\begin{figure}[htbp]
+\centering\includegraphics[width=\linewidth]{annual/hours.pdf}
+\caption{Time within 50 km of the station on 384 launches, 32 in each of twelve ten-day ERA5 windows in 2022. Each learned controller trained on July 2021 weather. All controllers flew through 18-level winds. The correction used a fixed forecast error scale of 3.2 m/s.}
+\end{figure}
+
+\noindent Training with 18 heights instead of two gained 4.21 hours per 48-hour flight. Resampling launches within each month and paired training runs gave a 95\% interval of 3.45 to 5.00 hours. Also resampling months widened it to 2.90 to 5.58 hours.
+
+\medskip\noindent The gain over six heights was 0.86 hours. The corresponding intervals were 0.25 to 1.57 and 0.02 to 1.74 hours. Drawing training runs independently across conditions gave an interval of $-0.03$ to $1.80$ hours when also resampling months. The evidence for this smaller gain depends on how training runs are paired.
+\end{document}
