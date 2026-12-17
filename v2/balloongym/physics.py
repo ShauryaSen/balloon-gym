@@ -355,18 +355,20 @@ def act(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: 
     return b, ph
 
 
-DEADBAND_KM = 0.05
+DEADBAND_KM = (0.005, 0.05)  # the tracker's dead band: half the climb asked, between 5 m and 50 m
 
 
 def climb(truth: WindField, b: State, ph: Physics, climb_km: jax.Array, step_hours: float, day_of_year: float) -> tuple[State, Physics]:
-    """One step asked as a climb in km: vent while more than 50 m below the target, pump while more than 50 m above,
-    the safety layers each substep"""
+    """One step asked as a climb in km: vent while below the target by more than the dead band, pump while above it,
+    the safety layers each substep. The dead band is half the climb (5 to 50 m), so a station-keeping step's few
+    metres are flown too, not held as close enough"""
     target = b.altitude_km + climb_km
+    band = jnp.clip(0.5 * jnp.abs(climb_km), *DEADBAND_KM)
     n = max(1, round(step_hours * 3600.0 / STRIDE_S))
 
     def one(carry, _):
         s, p = carry
-        want = jnp.where(s.altitude_km < target - DEADBAND_KM, UP, jnp.where(s.altitude_km > target + DEADBAND_KM, DOWN, STAY))
+        want = jnp.where(s.altitude_km < target - band, UP, jnp.where(s.altitude_km > target + band, DOWN, STAY))
         want, p = safety(p, want, s.lat, s.lon, s.hours, day_of_year)
         return substep(truth, s, p, want, day_of_year), None
 

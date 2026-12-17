@@ -101,7 +101,9 @@ def coherence(arrays: dict) -> float:
     uv = np.stack([arrays["u"], arrays["v"]], -1)
     anomaly = uv - uv.mean(axis=0, keepdims=True)
     a, b = anomaly[:-1].reshape(len(uv) - 1, -1), anomaly[1:].reshape(len(uv) - 1, -1)
-    return float(np.mean(np.sum(a * b, 1) / np.sqrt(np.sum(a * a, 1) * np.sum(b * b, 1))))
+    norm = np.sqrt(np.sum(a * a, 1) * np.sum(b * b, 1))
+    kept = norm > 0  # a frame equal to the mean has no anomaly to correlate
+    return float(np.mean(np.sum(a * b, 1)[kept] / norm[kept])) if kept.any() else float("nan")
 
 
 def generator(source, start: dt.datetime, chunk_hours: float, levels: Sequence[int | str], step_hours: float = 3.0,

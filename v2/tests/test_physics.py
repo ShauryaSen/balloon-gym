@@ -79,6 +79,14 @@ def test_the_tracker_flies_a_climb_asked_in_km(wind):
     assert float(moved.altitude_km) == pytest.approx(17.5, abs=0.3)
 
 
+@pytest.mark.parametrize("climb_m", [18.0, -18.0])
+def test_the_tracker_flies_a_station_keeping_step(wind, climb_m):
+    b, ph = _balloon(km=16.5, hours=36.0, lon=0.0)  # station keeping's cap: 18 m in a 3 min step
+    moved, _ = physics.climb(wind.truth, b, ph, jnp.asarray(climb_m / 1000.0), 0.05, 181.0)
+    held, _ = physics.climb(wind.truth, b, ph, jnp.asarray(0.0), 0.05, 181.0)
+    assert (float(moved.altitude_km) - float(held.altitude_km)) * climb_m > 0
+
+
 def test_station_keeping_with_bles_balloon(wind):
     env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, physics="ble", step_minutes=15, task_kwargs={"n_moves": 20})
     check_env(env.unwrapped, skip_render_check=True)

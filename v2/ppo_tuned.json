@@ -1,0 +1,5 @@
+{
+ "reach": {"learning_rate": 0.0003, "hidden": 64, "envs": 128, "iterations": 4000, "epochs": 4, "minibatches": 4, "entropy_coef": 0.01, "gamma": 0.99, "clip": 0.1, "init_log_std": -0.5, "train_seeds": 2048},
+ "max_distance": {"learning_rate": 0.0003, "hidden": 64, "envs": 128, "iterations": 4000, "epochs": 4, "minibatches": 4, "entropy_coef": 0.01, "gamma": 0.99, "clip": 0.1, "init_log_std": -0.5, "train_seeds": 2048},
+ "waypoints": {"learning_rate": 0.0003, "hidden": 64, "envs": 128, "iterations": 4000, "epochs": 4, "minibatches": 4, "entropy_coef": 0.01, "gamma": 0.99, "clip": 0.1, "init_log_std": -0.5, "train_seeds": 2048}
+}

@@ -8,7 +8,7 @@ reanalysis, not real flights.
 ## Install
 
 ```bash
-pip install -e ".[dev]"     # from this folder; add ",gpu" for CUDA
+pip install -e ".[dev]"     # from this folder; add ",hub" to download the ERA5 records, ",records" to build any month, ",gpu" for CUDA, ",nvidia" for cBottle files
 pytest -m fast              # the contributors' subset, under a minute
 pytest                      # everything, about 12 minutes on a laptop CPU
 ```
@@ -146,6 +146,17 @@ These predate the benchmark's three tasks and stay for the earlier experiments:
   `MaxDistance-v0`, `Waypoints-v0` and a `Fleet-v0` of each.
 - `balloongym.records`: monthly records (`scripts/make_record.py`, July 2021 train, July 2022 "test"). This July
   split and `scripts/evaluate.py` are the earlier pipeline; **the benchmark's test is `splits.TEST`.**
+  The Gymnasium `wind=` also takes any month (`"2021-03"`) or a range or list of months (`"2020-06:2020-08"`,
+  `"2020-07,2021-07"`, flown in turn); `scripts/make_record.py --month 2020-06:2020-08` builds them. With the hub
+  extra, a missing split record is downloaded on first use into `$BALLOONGYM_RECORDS` from a Hugging Face dataset at
+  a pinned revision (`records.HUB`, `HUB_REVISION`; override with `$BALLOONGYM_HUB`, `$BALLOONGYM_HUB_REVISION`);
+  `scripts/upload_records.py` publishes records to a dataset.
+- `balloongym/protocol.py` lists every run of that earlier pipeline: the reference controllers on every test launch,
+  PPO and QR-DQN over 5 seeds, the settings (control, season, forecast shift, fleet, BLE physics) and every
+  reference controller in every month × fleet × balloon combination, at a smaller forecast error, and at 30 and 60
+  min steps (`protocol.REFERENCE_SETTINGS`). `scripts/submit.py` sends it to Slurm (requeued on preemption),
+  `scripts/summarise.py` makes the tables, `scripts/figures.py` the figures; `ppo_tuned.json` is the PPO setting
+  `scripts/tune_ppo.py` chose. On Unicorn, follow `UNICORN.md`.
 - BLE's superpressure balloon (`physics="ble"`), fleets with their own beliefs (`balloongym.cooperation`),
   Earth2Studio and cBottle wind sources (`balloongym.earth2`, `balloongym.cbottle`), kernels fitted to any wind
   (`balloongym.kernels`).
