@@ -107,10 +107,19 @@ def test_the_plan_pairs_training_with_evaluation_and_writes_nothing_twice():
     outs = [j.args[j.args.index("--out") + 1] for j in jobs]
     assert len(outs) == len(set(outs))
     train = [j.name for j in jobs if j.phase == "train"]
-    assert train == [j.name for j in jobs if j.phase == "learned"]
-    assert len(train) == (4 + 3 + 3) * len(protocol.LEARNING_SEEDS)
+    assert train == [j.name for j in jobs if j.phase == "learned" and j.name in set(train)]
+    tuned = 3 * len(protocol.tuned())  # each tuned task's one-balloon, forecast-shift and fleet PPO, again
+    assert len(train) == (4 + 3 + 3 + 3 * len(protocol.ABLATIONS) + tuned) * len(protocol.LEARNING_SEEDS)
+    more = [j for j in jobs if j.phase == "learned" and j.name not in set(train)]  # learned_more: no training of their own
+    ppo_more = 3 * 3 + 3 * 1 + 3 * 2  # one-balloon PPO; shift; fleet
+    assert len(more) == (1 + ppo_more + (ppo_more if protocol.tuned() else 0)) * len(protocol.LEARNING_SEEDS)
+    assert all(any(f"/{t}" in j.args[j.args.index("--params") + 1] for t in train) for j in more)  # policies the run trains
     refs = [j for j in jobs if j.phase == "reference"]
-    per_launch = 2 * (5 + 3 * 7) + 3 + 3 * 3 + 4 * 3 + 3 + 3 * 2  # control and season; the fleet setting; MPC in 3 more modes; physics
+    every = 5 + 3 * 7  # every reference controller on every task: station keeping has 5, the fleet tasks 7
+    fleets = 3 * (every + 4 * 3)  # the fleet in each month, with MPC in 3 more modes
+    sizes = 2 * (every + 4 * 3)  # fleets of 2 and 8, with the cooperation modes
+    months = len(protocol.YEAR_MONTHS) * every  # the rest of 2022
+    per_launch = 3 * every + fleets + 3 * every + 3 * every + 3 * 7 + 2 * every + sizes + months  # + BLE, fleet+BLE, small error, steps
     assert len(refs) == per_launch * protocol.TEST_SEEDS
     assert all(j.resources.gpu for j in jobs if j.phase == "train")
 
@@ -120,3 +129,27 @@ def test_a_smoke_plan_is_small_and_flies_the_given_wind():
     assert all("--split" not in j.args for j in jobs)
     assert all("--wind" in j.args or any(a.startswith("control:synthetic") for a in j.args) for j in jobs)
     assert len([j for j in jobs if j.phase == "reference"]) == (5 + 3 * 7) * 2
+
+
+def test_jobs_added_to_a_run_leave_its_listings_alone(tmp_path, monkeypatch, capsys):
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("submit", protocol.__file__.replace("balloongym/protocol.py", "scripts/submit.py"))
+    submit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(submit)
+    monkeypatch.setattr(submit, "ROOT", tmp_path)
+    run = tmp_path / "runs" / "r"
+    (run / "jobs").mkdir(parents=True)
+    first = protocol.jobs(protocol.Run("runs/r"), ("control",))
+    listing = "".join(j.command("/some/python") + "\n" for j in first)
+    (run / "jobs" / "reference-120min.txt").write_text(listing)
+    (run / "jobs" / "settings.txt").write_text("control\n")
+    monkeypatch.setattr(submit.records, "fetch", lambda path: True)
+    monkeypatch.setattr(sys, "argv", ["submit.py", "--add-to", str(run), "--settings", "control,train", "--dry-run"])
+    submit.main()
+    out = capsys.readouterr().out
+    added = [j for j in protocol.jobs(protocol.Run("runs/r"), ("control", "train")) if j.command("/some/python") + "\n" not in listing]
+    assert all("--split train" in j.command("") for j in added) and added
+    assert f"total {len(added):9d}".split() == next(line.split() for line in out.splitlines() if line.strip().startswith("total"))
+    assert "add-reference-" in out and (run / "jobs" / "reference-120min.txt").read_text() == listing

@@ -134,10 +134,11 @@ def test_every_mode_of_the_reference_mpc_flies(wind, sharing, planning):
     assert 0.0 <= benchmark.evaluate(st, wind, "mpc", seeds=[0])["value"][0] <= 1.0
 
 
-def test_a_lone_balloon_planning_alone_is_the_simulators_mpc(wind):
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_lone_balloon_planning_alone_is_the_simulators_mpc(wind, seed):
     task = _reach(1, moves=4)
-    mission = draw_mission_for(task, wind.truth, 0)
-    _, k_noise, k_fly = keys(0)
+    mission = draw_mission_for(task, wind.truth, seed)
+    _, k_noise, k_fly = keys(seed)
     belief = GPBelief(task.belief, forecast(task.belief, k_noise, wind.truth))
     costs = []
     for planning in ("joint", "own"):

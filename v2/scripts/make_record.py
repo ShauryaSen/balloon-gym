@@ -20,7 +20,7 @@ from balloongym.tasks import TASKS  # noqa: E402
 
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("--month", help="YYYY-MM, or 'all' for every split's month")
+    ask.add_argument("--month", help="YYYY-MM, a range YYYY-MM:YYYY-MM, a comma list, a split, or 'all' for every split's month")
     ask.add_argument("--out-dir", default=None, help="default: balloongym.records.root()")
     ask.add_argument("--workers", type=int, default=8, help="hours downloaded at once")
     ask.add_argument("--check", action="store_true", help="summarise the records the splits need, and stop")
@@ -40,7 +40,9 @@ def main() -> None:
 
     if not a.month:
         ask.error("--month or --check")
-    months = sorted(set(records.PERIODS.values())) if a.month == "all" else [a.month]
+    months = sorted(set(records.PERIODS.values())) if a.month == "all" else records.months(a.month)
+    if not months:
+        ask.error(f"--month {a.month}: YYYY-MM, YYYY-MM:YYYY-MM, a comma list, a split or 'all'")
     out.mkdir(parents=True, exist_ok=True)
     for month in months:
         for path in era5.build(month, out, workers=a.workers, log=lambda m: print(m, flush=True)):

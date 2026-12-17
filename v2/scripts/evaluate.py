@@ -72,6 +72,7 @@ def main() -> None:
     ask.add_argument("--seeds", default="0-31", help="test launches: '7', '0-31' or '0,4,9'")
     ask.add_argument("--starts", choices=("spread", "zero"), default=None, help="override when launches start")
     ask.add_argument("--params", help="trained weights: a PPO .pkl (train_ppo.py) or a QR-DQN directory's params_best.npz")
+    ask.add_argument("--label", default=None, help="the controller's name in the rows (default: --controller), e.g. ppo_tuned")
     ask.add_argument("--out", default=None, help="JSONL path (default: print)")
     a = ask.parse_args()
 
@@ -94,7 +95,7 @@ def main() -> None:
         result = benchmark.evaluate(task, wind, a.controller, seeds=seeds, params=params, policy_spec=spec, qr_config=qr_config,
                                     log=lambda m: print(m, flush=True))
         for i, seed in enumerate(seeds):
-            rows.append({"setting": setting, "split": place, "task": a.task, "controller": a.controller, "n_balloons": a.n_balloons,
+            rows.append({"setting": setting, "split": place, "task": a.task, "controller": a.label or a.controller, "n_balloons": a.n_balloons,
                          "sigma": float(task.belief.sigma), "step_minutes": task.step_minutes, "kernel": a.kernel, "sharing": a.sharing, "planning": a.planning, "physics": a.physics, "seed": seed, "record": record, "starts": task.starts,
                          "params": a.params, **{k: float(v[i]) for k, v in result.items()}})
         print(json.dumps({"setting": setting, "split": place, "task": a.task, "controller": a.controller,

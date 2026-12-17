@@ -108,7 +108,10 @@ class BalloonGymEnv(gym.Env):
         render_mode: str | None = None,
     ):
         default_starts, named = "spread", isinstance(wind, str)
-        if named:
+        span = records.months(wind) if named else None
+        if span and len(span) > 1:  # a range or list of months: a pool of their records, flown in turn
+            self.source, named = Pool([str(p) for p in records.need(task, wind)]), False
+        elif named:
             self.source = Fixed(*_cached_wind(wind, wind_seed, records.family(task))[:1], label=wind)
             default_starts = _cached_wind(wind, wind_seed, records.family(task))[1]
         elif isinstance(wind, winds.Wind):
@@ -116,7 +119,7 @@ class BalloonGymEnv(gym.Env):
         elif isinstance(wind, WindSource):
             self.source = wind
         elif isinstance(wind, (list, tuple)):
-            self.source = Pool([str(records.path(task, w)) if w in records.PERIODS else w for w in wind])
+            self.source = Pool([str(records.need(task, w)[0]) if records.months(w) else w for w in wind])
         else:
             raise TypeError(f"wind is a name, a path, a Wind, a list of them or a WindSource, not {type(wind).__name__}")
         if wind_every < 1:

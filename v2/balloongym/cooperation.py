@@ -105,7 +105,7 @@ def fleet_mpc(balloon: BalloonConfig, planner: PlannerConfig, belief: Any, objec
                 readings = readings.add(State(state.lat[i], state.lon[i], state.altitude_km[i], state.hours[i]), reading[i])
         given = readings if learns else memory.readings
         visited = memory.visited | reached(state, mission, radius_km)
-        keys = jax.random.split(key, n)
+        keys = key[None] if n == 1 else jax.random.split(key, n)  # one balloon draws from the key itself, as fleet.mpc does
 
         def solve(_):
             rows = []

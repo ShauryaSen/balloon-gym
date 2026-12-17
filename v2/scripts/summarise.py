@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from balloongym.benchmark import summary  # noqa: E402
 
-ORDER = ("coast", "greedy", "fixed_plan", "mpc_blind", "mpc", "mpc_truth", "hindsight", "ppo", "qrdqn")
+ORDER = ("coast", "greedy", "fixed_plan", "mpc_blind", "mpc", "mpc_truth", "hindsight", "ppo", "ppo_tuned", "qrdqn")
 
 
 def read(run: Path) -> list[dict]:
