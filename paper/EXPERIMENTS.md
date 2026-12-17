@@ -748,3 +748,72 @@ files `/share/dean/sps252/balloongym-transfer/intoble1/`.
     core-h, both under their caps.
   - The brief's "perciatelli44: about 40 days of distributed training" is not in `paper/related` and remains
     unverified. `speed.md` extrapolates BLE's trainer on our hardware to 19.9 days for 40M transitions.
+
+## Second learner: PPO on the station-keeping table · ppo1 (plan written 00:05 ET Dec 17, before any tuning run was scored)
+
+Question: does the ranking of training-weather sources hold when the learner is PPO instead of QR-DQN setup C?
+Knobs: learner (QR-DQN vs PPO) and training weather are **scientific**; PPO's hyperparameters are **nuisance**
+(tuned once, on `limited`, 2021 only, then frozen); environment, observation, reward, 128 balloons, launch tables,
+budget, validation, test, checkpoint rule and scorer are **fixed** (identical to v2).
+
+- **Code.** New files only: `v2/scripts/transfer_train_ppo.py` (PPO with v2's schedule: windows, launch tables,
+  41,728 launches, 2021 validation every 5,000 vector steps, `params_best.npz` = best 2021 TWR50; resumes after
+  preemption from `state.pkl`, checked bit-identical on CPU), `v2/scripts/transfer_eval_ppo.py` (runs
+  `transfer_eval.py` unchanged with its three policy hooks swapped), `v2/scripts/ppo1_run.sh`. The QR-DQN path is
+  untouched. Snapshot `/share/dean/sps252/balloongym-transfer/ppo1` (`SHA256SUMS`), reusing `v2/sets` and
+  `v2/tables` (by symlink).
+- **PPO.** Categorical policy over up/stay/down; separate actor and critic, 2 tanh hidden layers of 256 (3 linear
+  layers, as setup C); GAE bootstrapped at every rollout end (episodes end on time, no clock in the observation);
+  rewards scaled by 1 − γ; Adam, global-norm clip 0.5, learning rate annealed linearly to 0 over the run's
+  steps; greedy (arg max) action for validation and test. Defaults (c0): lr 3e-4, rollout 240 vector steps,
+  4 epochs, 8 minibatches, γ 0.993 per 3-min step (QR-DQN's), λ 0.95, clip 0.2, entropy 0.01, value 0.5,
+  repeat 1. `repeat` k holds each action for k env steps (a decision every 3k min, reward the discounted sum) and
+  is flown the same way in validation and test. Reason: a GPU smoke of c0 (job 153085, 1.2M transitions, limited)
+  stayed near the uniform policy (3.9 h, drift-like); per-step i.i.d. action noise does not move altitude, which is
+  why BLE gives QR-DQN MarcoPolo exploration. The smoke's 2021 numbers are counted as a look at c0.
+- **Tuning (2021 only).** Arm `limited`, seeds 101 and 102 (not the table's 1–5), 48,000 vector steps
+  (6.14M transitions), validation every 2,400. Score = 2021 hours of 48 averaged over the evaluations in the last
+  quarter (≥ 36,000 steps, 6 evaluations), then over the 2 seeds. At most 12 configurations in two rounds of up to 6;
+  round 2 is chosen after reading round 1. Frozen = the highest score (ties within 0.1 h go to the earlier config).
+  No 2022 file is opened.
+- **Gate.** The frozen configuration's tuning score must be ≥ 11.0 h; otherwise stop after tuning and report.
+  (QR-DQN reference on the same panel: 13.98 ± 0.15 last quarter at 40M; planner 12.47; drift 3.49.)
+- **Full runs.** Frozen config, 312,500 vector steps (40M transitions), seeds 1–5, arms in order `limited`,
+  `original`, `cbottle_calibrated_24`, `gp_fitted_24`, `era5_1y`; whole arms only, within 70 GPU-h and 40 CPU-core-h
+  (sacct, all attempts). 2021 is reported as v2 does (last-quarter mean, 30M–40M) and as the best checkpoint's value.
+- **2022.** Once, at the end, for arms with all 5 seeds: `transfer_eval_ppo.py` on
+  `records/era5_test_coarse/manifest.json`, σ 3.2, `--coast`, each seed's `params_best.npz`. Check: coast rows equal
+  v2's drift rows. **Reading rule (fixed now):** the source ranking holds under PPO if the ordering of arm means on
+  2022 matches QR-DQN's for every pair whose QR-DQN gap exceeds the larger seed s.d.
+- **Tuning result (measured, 2021 validation, limited, 6.14M transitions, hours of 48: last-quarter mean, seeds 101 / 102 → mean).**
+  Round 1 (job 153486): c0 defaults 9.04 / 11.11 → 10.08; c1 repeat 10 12.84 / 12.76 → 12.80; c2 repeat 20 12.18 / 12.52 → 12.35;
+  c3 repeat 10 + entropy 0.03 12.79 / 13.01 → 12.90; c4 repeat 10 + lr 1e-3 12.54 / 13.29 → 12.92; c5 repeat 10 + γ 0.998 11.15 / 12.55 → 11.85.
+  Round 2 (job 154410; all repeat 10, lr 1e-3 unless stated): c6 entropy 0.03 13.37 / 13.64 → **13.51**; c7 c6 + rollout 480 13.41 / 13.46 → 13.44;
+  c8 c6 with repeat 5 13.04 / 12.55 → 12.80; c9 c6 + λ 0.98 13.36 / 12.83 → 13.10; c10 c6 + 8 epochs 12.87 / 13.06 → 12.97; c11 entropy 0.05 13.58 / 12.85 → 13.22.
+  Per run: `sources/ppo_tuning_runs.json`.
+- **Frozen (written 01:20 ET Dec 17, before any full run): c6** = PPOConfig defaults with `repeat` 10 (a decision every
+  30 min), `learning_rate` 1e-3, `entropy_coef` 0.03: 2 × 256 tanh, rollout 240 vector steps (24 decisions), 4 epochs, 8 minibatches,
+  γ 0.993 per 3-min step, λ 0.95, clip 0.2, value 0.5, grad-norm 0.5, Adam eps 1e-5, linear lr anneal over the run, 128 balloons.
+  c7 is within the 0.1 h tie margin and loses to the earlier config. Budget unchanged: 40M transitions.
+- **Gate: passed** (13.51 ≥ 11.0 h at 6.14M).
+- **Full runs (job 155299, tasks 1–25 = arms in plan order × seeds 1–5).** All 25 finished at 40,000,000 transitions,
+  41,728 launches, 63 validations each, 13–31 min per run (RTX 6000 Ada, A6000, H100). Three `original` seeds were
+  preempted once and resumed from `state.pkl` (`resumes.jsonl` in each run). Runs `ppo1/runs/full-ARM-sSEED`.
+- **Scorer check (2021 only, CPU job 155344).** The PPO hooks re-fly a tuning checkpoint (c6 s101 best) on the 128
+  validation launches at 13.79 h against the trainer's 13.78 h on GPU (CPU vs GPU arithmetic); coast 3.49 h, as drift.
+- **2022 scoring (CPU jobs 158598–158602, dean partition, 2–3 min each, all COMPLETED first try).** `ppo1_score.sh ARM`
+  = v2_score.sh with `transfer_eval_ppo.py`; 2,304 rows per arm (5 seeds + coast × 384); hashes `ppo1/scores/SHA256SUMS`.
+  **Coast gate passed:** coast rows equal v2's drift rows launch by launch for all five files (2.72 h).
+- **Result (measured, hours within 50 km of 48, mean ± SD over 5 seeds; 2021 last quarter / 2022 test; QR-DQN in brackets).**
+  limited 14.12 ± 0.15 / 12.24 ± 0.22 (13.98 ± 0.15 / 12.14 ± 0.23); original 9.62 ± 0.44 / 8.57 ± 0.19 (8.11 ± 0.34 / 7.45 ± 0.60);
+  cbottle_calibrated_24 13.25 ± 0.15 / 11.08 ± 0.32 (13.50 ± 0.28 / 11.76 ± 0.21); gp_fitted_24 13.60 ± 0.23 / 11.32 ± 0.32
+  (12.96 ± 0.25 / 11.30 ± 0.46); era5_1y 14.18 ± 0.12 / 12.05 ± 0.21 (14.40 ± 0.08 / 12.26 ± 0.31).
+- **Reading, per the rule above: the ranking holds** (8 of 8 pairs whose QR-DQN 2022 gap exceeds the larger seed SD
+  keep their order under PPO). Outside the rule, PPO reverses the two pairs QR-DQN could not separate: limited vs
+  1 y, and calibrated cBottle 24 vs fitted random wind 24 (QR-DQN +0.46 at threshold 0.46; PPO −0.24 on 2022, inside
+  SD 0.32, and −0.34 on 2021, outside SD 0.23). So across learners calibrated cBottle is "comparable to" fitted random
+  wind, not ahead. Table, pairs, figure: [ppo](sources/ppo.md), `ppo.png`, built by `sources/ppo.py` from `sources/ppo.json`.
+- **Not done.** Other v2 arms (era5_3y/6y, archive, gp_fitted_312, tuned, cbottle_calibrated 3-window) not run with
+  PPO: outside the brief's five-arm order. No retuning after 2022.
+- **Compute (sacct, all attempts).** GPU 12.5 h of 70 (smoke 0.03, tuning 2.7, full 9.2 completed + 0.55 preempted).
+  CPU about 1.0 core-h of 40 (scoring 0.54, checks and tests 0.47). Lab compute only.
