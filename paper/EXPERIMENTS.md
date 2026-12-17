@@ -384,3 +384,24 @@ budget, validation, test, checkpoint rule and scorer are **fixed** (identical to
   γ 0.993 per 3-min step, λ 0.95, clip 0.2, value 0.5, grad-norm 0.5, Adam eps 1e-5, linear lr anneal over the run, 128 balloons.
   c7 is within the 0.1 h tie margin and loses to the earlier config. Budget unchanged: 40M transitions.
 - **Gate: passed** (13.51 ≥ 11.0 h at 6.14M).
+- **Full runs (job 155299, tasks 1–25 = arms in plan order × seeds 1–5).** All 25 finished at 40,000,000 transitions,
+  41,728 launches, 63 validations each, 13–31 min per run (RTX 6000 Ada, A6000, H100). Three `original` seeds were
+  preempted once and resumed from `state.pkl` (`resumes.jsonl` in each run). Runs `ppo1/runs/full-ARM-sSEED`.
+- **Scorer check (2021 only, CPU job 155344).** The PPO hooks re-fly a tuning checkpoint (c6 s101 best) on the 128
+  validation launches at 13.79 h against the trainer's 13.78 h on GPU (CPU vs GPU arithmetic); coast 3.49 h, as drift.
+- **2022 scoring (CPU jobs 158598–158602, dean partition, 2–3 min each, all COMPLETED first try).** `ppo1_score.sh ARM`
+  = v2_score.sh with `transfer_eval_ppo.py`; 2,304 rows per arm (5 seeds + coast × 384); hashes `ppo1/scores/SHA256SUMS`.
+  **Coast gate passed:** coast rows equal v2's drift rows launch by launch for all five files (2.72 h).
+- **Result (measured, hours within 50 km of 48, mean ± SD over 5 seeds; 2021 last quarter / 2022 test; QR-DQN in brackets).**
+  limited 14.12 ± 0.15 / 12.24 ± 0.22 (13.98 ± 0.15 / 12.14 ± 0.23); original 9.62 ± 0.44 / 8.57 ± 0.19 (8.11 ± 0.34 / 7.45 ± 0.60);
+  cbottle_calibrated_24 13.25 ± 0.15 / 11.08 ± 0.32 (13.50 ± 0.28 / 11.76 ± 0.21); gp_fitted_24 13.60 ± 0.23 / 11.32 ± 0.32
+  (12.96 ± 0.25 / 11.30 ± 0.46); era5_1y 14.18 ± 0.12 / 12.05 ± 0.21 (14.40 ± 0.08 / 12.26 ± 0.31).
+- **Reading, per the rule above: the ranking holds** (8 of 8 pairs whose QR-DQN 2022 gap exceeds the larger seed SD
+  keep their order under PPO). Outside the rule, PPO reverses the two pairs QR-DQN could not separate: limited vs
+  1 y, and calibrated cBottle 24 vs fitted random wind 24 (QR-DQN +0.46 at threshold 0.46; PPO −0.24 on 2022, inside
+  SD 0.32, and −0.34 on 2021, outside SD 0.23). So across learners calibrated cBottle is "comparable to" fitted random
+  wind, not ahead. Table, pairs, figure: [ppo](sources/ppo.md), `ppo.png`, built by `sources/ppo.py` from `sources/ppo.json`.
+- **Not done.** Other v2 arms (era5_3y/6y, archive, gp_fitted_312, tuned, cbottle_calibrated 3-window) not run with
+  PPO: outside the brief's five-arm order. No retuning after 2022.
+- **Compute (sacct, all attempts).** GPU 12.5 h of 70 (smoke 0.03, tuning 2.7, full 9.2 completed + 0.55 preempted).
+  CPU about 1.0 core-h of 40 (scoring 0.54, checks and tests 0.47). Lab compute only.
