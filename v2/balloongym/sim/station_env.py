@@ -142,3 +142,73 @@ def env_step(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvSta
     s = EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon), put(s.altitude_km, b.altitude_km),
                  put(s.hours, b.hours), jnp.where(take, s.residual.at[i].set(reading), s.residual), s.count + take)
     return s, observe(config, forecast, s), reward(config, s), s.move >= config.n_moves
+
+
+# --- with BLE's balloon (balloongym.physics), for the trainer: only used when asked for --------------------------------
+
+
+class PhysMissions(NamedTuple):
+    """Launches for BLE's balloon: qrdqn.Missions plus each launch's day of the year at the record's hour 0 (its
+    fractional part the UTC time of day), which the sun needs"""
+
+    start: State  # each field (M,)
+    station_lat: jax.Array
+    station_lon: jax.Array
+    day: jax.Array  # (M,)
+
+
+class PhysState(NamedTuple):
+    """EnvState with BLE's balloon alongside: its physics and the launch's day"""
+
+    e: EnvState
+    ph: object  # balloongym.physics.Physics
+    day: jax.Array
+
+    @property
+    def balloon(self) -> State:
+        return self.e.balloon
+
+
+def _record(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvState, b: State, action: jax.Array) -> EnvState:
+    """env_step's lines after the move, for a balloon moved by balloongym.physics (as balloongym.env._after_move)"""
+    reading = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours) - wind_at(forecast, b.lat, b.lon, b.altitude_km, b.hours)
+    take = (s.move % config.thin) == 0
+    i = jnp.where(take, s.count % config.memory, 0)
+    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)
+    return EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon), put(s.altitude_km, b.altitude_km),
+                    put(s.hours, b.hours), put(s.residual, reading), s.count + take)
+
+
+def ble_fns(ble_reward: bool = False):
+    """The environment functions qrdqn.make and qrdqn.evaluate take (`env_fns`) to fly BLE's balloon, exactly as
+    balloongym.env.StationEnv with physics="ble" flies it: BLE's actions (UP vents, DOWN pumps, held for the step,
+    through BLE's safety layers), the observation with physics.FEATURES appended, and the episode ending, terminal,
+    when the balloon fails. The day of the year comes with each launch (PhysMissions), not from the task.
+    ble_reward=True multiplies the reward by BLE's power penalty (physics.ble_reward_factor)."""
+    import types
+
+    from balloongym import physics
+
+    def reset_mission(config: EnvConfig, m: PhysMissions, i: jax.Array) -> PhysState:
+        start = State(*(f[i] for f in m.start))
+        day = m.day[i]
+        ph = physics.start(start.altitude_km, start.lat, start.lon, start.hours, day)
+        start = start._replace(altitude_km=physics.height_at_pressure(ph.pressure) / 1000.0)
+        return PhysState(reset(config, start, m.station_lat[i], m.station_lon[i]), ph, day)
+
+    def obs(config: EnvConfig, forecast: WindField, s: PhysState) -> jax.Array:
+        return jnp.concatenate([observe(config, forecast, s.e), physics.features(s.ph, s.e.balloon, s.day)]).astype(jnp.float32)
+
+    def step_fn(config: EnvConfig, truth: WindField, forecast: WindField, s: PhysState, action: jax.Array):
+        """(next state, its observation, reward, episode over, terminal: the balloon failed)"""
+        b, ph, applied = physics.act_applied(truth, s.e.balloon, s.ph, action, config.balloon.step_hours, s.day)
+        e = _record(config, truth, forecast, s.e, b, action)
+        new = PhysState(e, ph, s.day)
+        r = reward(config, e)
+        if ble_reward:
+            r = r * physics.ble_reward_factor(ph, b, action, applied, s.day)
+        failed = ph.status != physics.OK
+        return new, obs(config, forecast, new), r, (e.move >= config.n_moves) | failed, failed
+
+    return types.SimpleNamespace(obs_size=lambda n: obs_size(n) + physics.FEATURES, reset_mission=reset_mission, observe=obs,
+                                 env_step=step_fn, ble_reward=ble_reward)

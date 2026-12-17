@@ -164,7 +164,10 @@ def sun(lat: jax.Array, lon: jax.Array, hours: jax.Array, day_of_year: float) ->
     """(elevation in degrees, top-of-atmosphere flux W/m^2, hours to the next sunrise at MIN_SOLAR_EL)"""
     day = day_of_year + hours / 24.0
     decl = jnp.radians(23.44) * jnp.sin(2 * jnp.pi * (284.0 + day) / 365.0)
-    angle = jnp.radians(15.0 * ((hours % 24.0) + lon / 15.0 - 12.0))  # hour angle
+    # a fractional day_of_year carries the UTC time of day at hour 0; a whole one means 00 UTC, as records start
+    whole = isinstance(day_of_year, (int, float)) and float(day_of_year).is_integer()
+    utc = hours if whole else hours + 24.0 * (day_of_year % 1.0)
+    angle = jnp.radians(15.0 * ((utc % 24.0) + lon / 15.0 - 12.0))  # hour angle
     phi = jnp.radians(lat)
     elevation = jnp.degrees(jnp.arcsin(jnp.sin(phi) * jnp.sin(decl) + jnp.cos(phi) * jnp.cos(decl) * jnp.cos(angle)))
     flux = 1366.0 * (1.0 + 0.033 * jnp.cos(2 * jnp.pi * day / 365.0))
@@ -355,6 +358,12 @@ def substep(truth: WindField, b: State, ph: Physics, action: jax.Array, day_of_y
 
 def act(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: float, day_of_year: float) -> tuple[State, Physics]:
     """One agent step of BLE's: the action through the safety layers once, then held for every substep"""
+    return act_applied(truth, b, ph, action, step_hours, day_of_year)[:2]
+
+
+def act_applied(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: float,
+                day_of_year: float) -> tuple[State, Physics, jax.Array]:
+    """`act`, also returning the action the safety layers let through (what BLE's balloon actually did)"""
     action, ph = safety(ph, action, b.lat, b.lon, b.hours, day_of_year)
     n = max(1, round(step_hours * 3600.0 / STRIDE_S))
 
@@ -362,7 +371,20 @@ def act(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: 
         return substep(truth, *carry, action, day_of_year), None
 
     (b, ph), _ = jax.lax.scan(one, (b, ph), None, length=n)
-    return b, ph
+    return b, ph, action
+
+
+def ble_reward_factor(ph: Physics, b: State, commanded: jax.Array, applied: jax.Array, day_of_year) -> jax.Array:
+    """The power penalty of BLE's perciatelli_reward_function, as a factor on the distance reward: when DOWN was
+    commanded and the balloon has no excess energy (BLE: solar power above the day load and the battery over 99%),
+    0.95 - 0.3 * the compressor's power rescaled from 100-300 W to 0-1, else 1. BLE reads the power of the step's
+    last substep; here the pump power at the pressure ratio at the end of the step, 0 if the pump did not run"""
+    elevation, _, _ = sun(b.lat, b.lon, b.hours, day_of_year)
+    excess = (solar_power(elevation, ph.pressure) > DAY_LOAD_W) & (ph.battery_wh / BATTERY_WH > 0.99)
+    ratio = (ph.pressure + jnp.maximum(ph.superpressure, 0.0)) / ph.pressure
+    watts = jnp.where((applied == DOWN) & (ph.status == OK), jnp.interp(ratio, *_PR_POWER), 0.0)
+    scale = jnp.clip((watts - 100.0) / 200.0, 0.0, 1.0)
+    return jnp.where((commanded == DOWN) & ~excess, 0.95 - 0.3 * scale, 1.0)
 
 
 DEADBAND_KM = (0.005, 0.05)  # the tracker's dead band: half the climb asked, between 5 m and 50 m

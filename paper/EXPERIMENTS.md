@@ -584,7 +584,13 @@ axis. Fourth knob beside [knobs](fidelity/knobs.md); outputs `paper/fidelity/for
 - **Reused.** The older simulator's runs (`paper/evidence/flights.csv`: four 2021 dates, 128 launches, hourly 2° ERA5,
   `gp_fitted@x` / `on/gp_fitted@x` at 0.5–5 m/s) answer part 1 in other code and are tabled beside it, not pooled.
 - **Budget.** ≤ 16 GPU-hours (expected ~14: 12 × ~1.1 + smoke), ≤ 150 CPU-core-hours (expected ~90), lab compute only.
-- **Added Dec 17 ~01:10 ET, after the Loon result (`paper/flights/README.md`: ERA5 vs 780 Loon flights 3.55 m/s RMS per component, 24-h-old ERA5 5.73) and before any s = 5.7 score existed:** s = 5.7 m/s for the planner (readings on and off) and the zero-shot learned rows (same stored patterns, same code). Not added to the trained-at-s arm. The figure marks 3.55 and 5.73 as reference lines (our own measurement, cited).
+- **Added Dec 17 ~00:40 ET, after the Loon result (`paper/flights/README.md`: ERA5 vs 780 Loon flights 3.55 m/s RMS per component, 24-h-old ERA5 5.73) and before any s = 5.7 score existed:** s = 5.7 m/s for the planner (readings on and off) and the zero-shot learned rows (same stored patterns, same code). Not added to the trained-at-s arm. The figure marks 3.55 and 5.73 as reference lines (our own measurement, cited).
+- **Seeds cut Dec 17 01:30 ET, for budget, before any trained-at-s score was read.** Two preemptions (e1.0 s1 after 35 min, e3.2 s1 after 56 min; 1.51 GPU-h lost, each restarted from zero) and a measured 1.22 GPU-h per completed run put 12 runs over the 16 GPU-hour cap. Cancelled before they started: e1.0 s3 and e3.2 s3. Trained-at-s arm is now s = 0 and 5.0 with 3 seeds, s = 1.0 and 3.2 with 2 seeds (10 runs).
+- **Checks (measured): passed.** s = 0 equals ref2's true-wind row on 126/128 (readings on) and 95/128 (off) launches, means 20.59 vs 20.59 h; every difference is in windows flown on two other CPU types, and ref2's unmodified script on the same node (acadia, window 2) matches ours on 11/11. Default path: ref2's unmodified script and ours agree 11/11 on the same node (lisbeth, window 0). Planner and learned flights shift by a few steps across CPU/GPU types (float), so all learned rows come from one CPU job (163247). Learned best-checkpoint replay under day-old: CPU 14.80 vs 14.97 logged on GPU at training.
+- **Day-old error (measured).** 24 h persistence RMS per component along the 128 launches 5.24 m/s (band by window 4.74–5.44); stored error at nominal 3.2 measures 3.23.
+- **Result (measured; hours of 48; planner mean [95 % bootstrap over launches]; learned mean ± s.d. over seeds, best checkpoint).** Error s = 0 / 1 / 2 / 3.2 / 5 / 5.7 / day-old. Planner, readings on: 20.6 / 19.9 / 18.5 / 15.6 [13.6, 17.6] / 13.4 / 11.7 / 12.47 (ref2). Readings off: 20.6 / 18.9 / 14.9 / 10.4 / 7.6 / 6.9 / 6.73. Learned zero-shot (5 seeds): 15.4 / 15.3 / 15.0 / 14.9 / 14.1 / 14.0 / 14.8 (selected on these launches; last checkpoint 13.7). Learned trained at s (3, 2, –, 2, 3 seeds): 17.5 / 17.4 / – / 16.4 / 16.3 (last checkpoint 16.8 / 16.9 / 15.9 / 15.4); the same policies under the day-old forecast 13.5–14.0. Older simulator (`flights.csv`, gp_fitted@x) agrees: readings on 20.8 at 1, 13.5 at 5. Table, cross matrix and figure: [forecast_error](fidelity/forecast_error.md), built by `fidelity/forecast_error.py` from `forecast_error.json`.
+- **Reading.** For the planner the 8.1 h from day-old to true wind is forecast error; the day-old forecast scores between the 5 and 5.7 m/s GP errors, consistent with its 5.2 m/s RMS. The learned controller trained on day-old barely uses a better forecast (+0.6 h at s = 0). Trained at its error it beats zero-shot everywhere and the planner from 3.2 m/s up, but stays 3.1 h under the planner with true wind; GP-error training does not transfer to the real day-old forecast.
+- **Compute (sacct).** GPU 14.5 of 16 (completed training 12.38, 5 preemptions 2.11, replay check ~0.05). CPU 36 core-hours. Nothing read or scored on 2022.
 
 ## Test years beyond 2022: do the station-keeping rankings hold? · years1 (plan written Dec 16 23:45 ET, before any policy or planner was scored on 2020, 2023 or 2024)
 
@@ -665,3 +671,80 @@ way it goes.
   year (calibrated cBottle vs GP fitted 24; ERA5 3 y/6 y vs limited).
 - **Compute (sacct, final attempts): 61.7 CPU-core-hours** (build 12.2, score 7.6, planner 41.9), 0 GPU-hours, 2.3
   GB under `years1/`. Nothing trained, selected or tuned on 2020, 2023 or 2024.
+
+## Trained in BalloonGym, flown inside BLE · intoble1 (plan written Dec 17 01:00 ET, before any intoble1 job was submitted; 2021 validation only, never 2022)
+
+Question: can a controller trained in BalloonGym with BLE's balloon, flown inside unmodified BLE on BLE's own test,
+score next to BLE's shipped controllers? Part A trains on real ERA5 with BLE's balloon; Part B trains in a BLE-like
+condition inside BalloonGym; both are then flown inside BLE through an adapter. Every result is reported, a poor one
+as the measured price of BalloonGym's simplifications. Outputs `paper/benchmark/into_ble.{md,json,py,png}`; cluster
+files `/share/dean/sps252/balloongym-transfer/intoble1/`.
+
+- **Package (flag-guarded; kinematic default bit-for-bit: `tests/test_golden.py` + `test_physics.py` 21 passed after
+  the change).** `sim/station_env.ble_fns`: the trainer's environment with BLE's balloon (BLE's actions through its
+  safety layers, the 3 physics features, episode ends terminal on failure, optional BLE power penalty);
+  `qrdqn.make/evaluate(env_fns=...)` with a terminal flag in replay (no bootstrap through a failure); `train_transfer`
+  accepts `physics="ble"` with per-record days or per-launch `PhysMissions`, `launch_table`, `validate`;
+  `physics.act_applied`, `physics.ble_reward_factor`; `physics.sun` reads a fractional day as the time of day at hour 0
+  (whole days unchanged). Test `tests/test_intoble.py`: one rollout of the trainer's env equals `StationEnv(physics="ble")`
+  with the same actions (float32 rounding, ≤ 1.5e-7). Sun: **not switched** to NOAA (needs each record's calendar year
+  plumbed through `Task`; residual 12 m RMS altitude stays as physics1 measured).
+- **A (must finish).** `scripts/intoble_train.py era5`: v2 `limited` exactly (3 windows 2019-01/04/07, v2's launch table
+  `v2/tables/limited`, 41,728 launches, setup C, 312,500 vector steps = 40M transitions, σ = 3.2, day-old persistence
+  forecast, validation every 5,000 on the 128 launches of 2021) with BLE's balloon, each record's day from its start
+  time, BalloonGym's reward (BLE's without the power penalty, as physics1's transfer). Seeds 1–5, best-2021 checkpoint.
+  Report 2021 validation under BLE's balloon (`benchmark.fly_station_ble`, as physics1; check = each run's best_twr50),
+  mean ± s.d., beside physics1's 12.39 ± 0.24 (simple-trained on BLE's balloon) and 14.97 ± 0.19 (on the simple balloon).
+- **B training, BLE-like (`intoble_train.py ble`).** Winds: new `transfer_ble.py --variant ble-env` patches (BLE's VAE +
+  BLE's simplex noise; forecast = VAE field), **seeds 1,000,000–1,000,339 (340 train) and 2,000,000–2,000,127 (128
+  held-out)**, fresh seeds so no patch is BLE's field for a test seed (the old `ble_train_324` used seeds 0–323 and has no
+  noise). Levels re-placed at their BLE pressure's height in physics.py's atmosphere; latitude padded with nodes repeating
+  the box edge (BLE clamps outside its box). Launch BLE's way: 200·Beta(1.2, 2) km at a uniform bearing from the box
+  centre, pressure U[6,500 Pa, 50,000-ft floor], date and time U[2011, 2014] (sun), hour 0. Reward BLE's (with the power
+  penalty). Correction scale σ = 1.0 m/s (BLE's noise size). 128 launches per patch; 325 patches flown per run (one per
+  960 vector steps). Selection only on the 128 held-out patches inside BalloonGym. Seeds 1–5.
+- **Compute.** GPUs `gpu`/`default_partition` (requeue restarts from zero), ~1.6 GPU-h per run, 10 runs; BLE scoring on
+  CPU arrays. Cap 40 GPU-h, 250 CPU-core-h, lab only. A pre-registration of the BLE scoring is added here before any
+  flight inside BLE.
+- **Pre-registration of the scoring inside BLE (written Dec 17 ~01:20 ET, before any intoble1 flight on seeds 0–383;
+  only adapter test flights on seeds ≥ 10,000 have been flown).** Suite: BLE's generated-wind suite exactly as
+  blereal1's `gen` rows (BLE 72082fe unmodified, `speed1/ble-pip3`, one env reseeded per flight, `env.seed(i)`,
+  `env.reset()`, ≤ 960 steps, BLE's terminal flags), **seeds 0–383**, each trained seed's `params_best.npz` flown once.
+  Rows: (B) BLE-like, 5 seeds; (A) ERA5 + BLE's balloon, 5 seeds; (S) v2 `limited` simple-balloon policies, 5 seeds
+  (physics features not fed). Metric: TWR50 by `eval_lib._balloon_is_within_radius`, divided by steps flown (as
+  blereal1); also over all 960 steps. Reported: per-seed mean over 384 flights, mean ± s.d. over seeds, 95 % bootstrap
+  over flights of the seed-mean per flight (2,000 resamples). **Reading rule (each row):** "matches BLE's shipped
+  controllers if the 5-seed mean is inside or above perciatelli44's interval [31.7, 38.2]; competitive if at or above
+  station_seeker's lower bound 28.5; otherwise report the gap." **Gate before scoring:** on logged BLE flights (seeds
+  ≥ 10,000) the adapter's observation equals `station_env.observe` (+ physics features) built from the same state,
+  readings and BLE's exported forecast, max |difference| < 1e-3 in every feature group, and BalloonGym UP is followed
+  by rising (pressure falling) in BLE on most steps; otherwise no score is taken. Nothing is selected on BLE scores.
+- **Results (written Dec 17 ~05:10 ET, after all flights; details and tables in `paper/benchmark/into_ble.md`, data
+  `into_ble.json`).** All 10 runs finished 312,500 vector steps. Restarts: A seed 1 hit a GPU OOM on desa-compute-01 and
+  was rerun; B seed 1 was preempted twice and restarted from zero. Nothing was selected on BLE scores, and 2022 was not
+  opened.
+  - **Part A (measured):** 2021 validation under BLE's balloon, physics1's path (whole-number day):
+    **15.50 ± 0.31 h of 48** (15.28, 15.69, 15.87, 15.57, 15.10). Compare 12.39 ± 0.24 (simple-trained, on BLE's
+    balloon) and 14.97 ± 0.19 (on the simple balloon). No failures in 640 flights. The training-time reading gave the
+    sun the record's start hour and scored the same checkpoints at 15.53 ± 0.26 h; per seed the two differ by −0.22 to
+    +0.13 h. The sun was not switched to NOAA.
+  - **Adapter:**
+    - v1 passed the gate (worst 1.8e-4) and scored row S first.
+    - Re-gating on interim A/B checkpoints failed: heading off by 1.3e-3 at 0.28 km, because BalloonGym holds positions
+      in float32.
+    - v2 rounds positions to float32 and passed on 9 flights (worst 6.6e-5, wind angle). UP made the balloon rise on
+      65–100 % of steps; DOWN on 0–23 %.
+    - Rows A, B and S were all scored with v2. S's v1 result is kept as disclosed: 28.1 ± 1.1 %, and 98.9 % of flights
+      were identical under v2.
+  - **Inside BLE (generated suite, seeds 0–383, TWR50 %, mean ± s.d. over 5 seeds [bootstrap]):**
+    - A: 28.4 ± 1.3 [25.9, 31.1]
+    - S: 28.1 ± 1.0 [25.3, 30.8]
+    - B: 25.4 ± 0.9 [23.2, 27.7]
+    - For reference, perciatelli44 scores 34.9 [31.7, 38.2] and station_seeker 31.7 [28.5, 34.9].
+    - **Reading: no row matches or is competitive. Gaps to station_seeker's lower bound 28.5: A −0.1, S −0.4, B −3.1.**
+    - No early endings in 5,760 flights.
+    - B's held-out-patch selection (12.2–12.5 h) predicted its BLE score (12.2 h).
+  - **Compute:** 21.0 GPU-h in total (one controller ≈ 1.9–2.1 GPU-h; 0.5 GPU-h lost to preemption) and 67.8 CPU
+    core-h, both under their caps.
+  - The brief's "perciatelli44: about 40 days of distributed training" is not in `paper/related` and remains
+    unverified. `speed.md` extrapolates BLE's trainer on our hardware to 19.9 days for 40M transitions.

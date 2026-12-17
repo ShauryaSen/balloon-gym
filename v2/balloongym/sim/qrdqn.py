@@ -155,18 +155,21 @@ class Replay(NamedTuple):
     priority: jax.Array  # (T, E)
     written: jax.Array  # rows written so far, all time
     max_priority: jax.Array
+    terminal: jax.Array | None = None  # (T, E) the episode ended in a true terminal state (env_fns only): no bootstrap
 
 
-def replay_init(c: QRConfig, n_obs: int) -> Replay:
+def replay_init(c: QRConfig, n_obs: int, terminal: bool = False) -> Replay:
     rows = c.replay // c.envs
     z = lambda *shape: jnp.zeros((rows, c.envs) + shape)
-    return Replay(z(n_obs), jnp.zeros((rows, c.envs), int), z(), z(n_obs), jnp.zeros((rows, c.envs), bool), z(), jnp.array(0), jnp.array(1.0))
+    flags = jnp.zeros((rows, c.envs), bool) if terminal else None
+    return Replay(z(n_obs), jnp.zeros((rows, c.envs), int), z(), z(n_obs), jnp.zeros((rows, c.envs), bool), z(), jnp.array(0), jnp.array(1.0), flags)
 
 
-def replay_add(r: Replay, obs, action, reward, next_obs, end) -> Replay:
+def replay_add(r: Replay, obs, action, reward, next_obs, end, terminal=None) -> Replay:
     t = r.written % r.obs.shape[0]
+    flags = None if r.terminal is None else r.terminal.at[t].set(terminal)
     return Replay(r.obs.at[t].set(obs), r.action.at[t].set(action), r.reward.at[t].set(reward), r.next_obs.at[t].set(next_obs),
-                  r.end.at[t].set(end), r.priority.at[t].set(r.max_priority), r.written + 1, r.max_priority)
+                  r.end.at[t].set(end), r.priority.at[t].set(r.max_priority), r.written + 1, r.max_priority, flags)
 
 
 def _sampleable(r: Replay, c: QRConfig) -> jax.Array:
@@ -191,7 +194,10 @@ def replay_sample(key: jax.Array, r: Replay, c: QRConfig):
     rewards = jnp.sum(jnp.where(included, r.reward[tt, e[:, None]] * c.gamma ** ks[None], 0.0), axis=1)
     last = (t + n_used - 1) % rows
     weights = 1.0 / jnp.sqrt(p[flat] + 1e-10)
-    return (r.obs[t, e], r.action[t, e], rewards, r.next_obs[last, e], c.gamma**n_used, weights / jnp.max(weights)), (t, e)
+    discount = c.gamma**n_used
+    if r.terminal is not None:  # a failed balloon's episode is over: nothing to bootstrap from
+        discount = jnp.where(r.terminal[last, e], 0.0, discount)
+    return (r.obs[t, e], r.action[t, e], rewards, r.next_obs[last, e], discount, weights / jnp.max(weights)), (t, e)
 
 
 # --- training -----------------------------------------------------------------------------------------------------
@@ -204,18 +210,26 @@ class Learner(NamedTuple):
     updates: jax.Array
 
 
-def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, train: Missions, *, dynamic=False):
+def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, train: Missions, *, dynamic=False, env_fns=None):
     """Return start(key) and run(carry, key, steps). With dynamic=True the caller also
     supplies the record and missions at runtime and can refresh episodes between records.
     The records must share the same altitude grid, episode length and observation size.
+
+    env_fns (default None: station_env, the kinematic balloon) flies another environment, e.g.
+    station_env.ble_fns() for BLE's balloon: obs_size(n_levels), reset_mission(config, missions, i),
+    observe(config, forecast, s) and env_step(config, truth, forecast, s, action) -> (s, obs, reward,
+    episode over, terminal). A terminal transition is not bootstrapped through.
     """
-    n_obs = env.obs_size(truth.altitude_km.shape[0])
+    n_obs = (env if env_fns is None else env_fns).obs_size(truth.altitude_km.shape[0])
     optimizer = optax.adam(c.learning_rate, eps=c.adam_eps)
     band_pa = (float(pressure_pa(truth.altitude_km[-1])), float(pressure_pa(truth.altitude_km[0])))
 
     def new_episode(key, forecast, train):
         n_missions = train.station_lat.shape[0]
         k1, k2 = jax.random.split(key)
+        if env_fns is not None:
+            s = env_fns.reset_mission(config, train, jax.random.randint(k1, (), 0, n_missions))
+            return s, env_fns.observe(config, forecast, s), explorer_reset(k2, c, band_pa)
         start, slat, slon = _pick(train, jax.random.randint(k1, (), 0, n_missions))
         s = env.reset(config, start, slat, slon)
         return s, env.observe(config, forecast, s), explorer_reset(k2, c, band_pa)
@@ -249,15 +263,20 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
         k1, k2 = jax.random.split(key)
         params = init_params(k1, n_obs, c)
         episodes = episodes_for(k2, forecast, train)
-        return (Learner(params, params, optimizer.init(params), jnp.array(0)), replay_init(c, n_obs), episodes, jnp.zeros(c.envs), jnp.array(0.0))
+        replay = replay_init(c, n_obs) if env_fns is None else replay_init(c, n_obs, terminal=True)
+        return (Learner(params, params, optimizer.init(params), jnp.array(0)), replay, episodes, jnp.zeros(c.envs), jnp.array(0.0))
 
     def vector_step(carry, key, truth, forecast, train):
         learner, replay, (s, obs, x), returns, last_loss = carry
         k_walk, k_reset, k_upd = jax.random.split(key, 3)
         policy = act(learner.params, obs, c)
         x, action = jax.vmap(lambda k, xi, a, al: explorer_step(k, xi, c, al, a))(jax.random.split(k_walk, c.envs), x, policy, s.balloon.altitude_km)
-        s2, obs2, reward, done = jax.vmap(lambda si, ai: env.env_step(config, truth, forecast, si, ai))(s, action)
-        replay = replay_add(replay, obs, action, reward, obs2, done)
+        if env_fns is None:
+            s2, obs2, reward, done = jax.vmap(lambda si, ai: env.env_step(config, truth, forecast, si, ai))(s, action)
+            replay = replay_add(replay, obs, action, reward, obs2, done)
+        else:
+            s2, obs2, reward, done, terminal = jax.vmap(lambda si, ai: env_fns.env_step(config, truth, forecast, si, ai))(s, action)
+            replay = replay_add(replay, obs, action, reward, obs2, done, terminal)
         fresh = episodes_for(k_reset, forecast, train)
         keep = lambda new, old: jax.tree.map(lambda n, o: jnp.where(done.reshape((-1,) + (1,) * (n.ndim - 1)), n, o), new, old)
         s, obs, x = keep(fresh, (s2, obs2, x))
@@ -292,8 +311,23 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
 # --- evaluation ---------------------------------------------------------------------------------------------------
 
 
-def evaluate(params: list, c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, m: Missions) -> jax.Array:
-    """The greedy policy flown from each mission for a whole episode: time within the radius, per mission"""
+def evaluate(params: list, c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, m: Missions, env_fns=None) -> jax.Array:
+    """The greedy policy flown from each mission for a whole episode: time within the radius, per mission.
+    With env_fns (see make) a balloon that fails flies on, drifting, to the end (as benchmark.fly_station_ble)"""
+    if env_fns is not None:
+        def flown(i):
+            s = env_fns.reset_mission(config, m, i)
+
+            def stepper(carry, _):
+                s, obs = carry
+                s, obs, _, _, _ = env_fns.env_step(config, truth, forecast, s, act(params, obs, c))
+                b = s.balloon
+                return (s, obs), distance_km(b.lat, b.lon, s.e.station_lat, s.e.station_lon) < config.radius_km
+
+            _, inside = jax.lax.scan(stepper, (s, env_fns.observe(config, forecast, s)), None, length=config.n_moves)
+            return jnp.mean(inside)
+
+        return jax.jit(jax.vmap(flown))(jnp.arange(m.station_lat.shape[0]))
 
     def one(start, slat, slon):
         s = env.reset(config, start, slat, slon)

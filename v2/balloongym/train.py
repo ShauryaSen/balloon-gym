@@ -22,7 +22,7 @@ import optax
 
 from balloongym.env import TRAIN_SEED_OFFSET, StationEnv, draw_missions, missions_for
 from balloongym.missions import HEADLINE, Mission, make_env, make_evaluate, rate, take
-from balloongym.sim import qrdqn, rl
+from balloongym.sim import qrdqn, rl, station_env
 from balloongym.sim.config import RLConfig
 from balloongym.sim.qrdqn import QRConfig
 from balloongym.tasks import FORECAST_SIGMA_MS, Task
@@ -75,7 +75,8 @@ def transfer_seeds(offset: int, count: int, records: int) -> list[list[int]]:
 
 def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: int, steps: int, chunk: int = 40,
                    eval_every: int = 5000, train_missions: int = 2048, valid_missions: int = 128,
-                   sigma_ms: float = FORECAST_SIGMA_MS, log=print, checkpoint=None) -> tuple[list, list[dict]]:
+                   sigma_ms: float = FORECAST_SIGMA_MS, log=print, checkpoint=None, launch_table=None, days=None,
+                   launches=None, ble_reward: bool = False, validate=None) -> tuple[list, list[dict]]:
     """(the best-on-validation weights, the curve): QR-DQN on station keeping with an independent weather panel for
     model selection, the paper's loop.
 
@@ -84,10 +85,25 @@ def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: 
     its landing. A full shuffled cycle visits every training window once. Keep the learner,
     target network, optimizer and replay across windows. Save weights via checkpoint(name,
     params) on validation improvement and at the final step. The caller checks record dates.
+
+    launch_table(i, seeds), if given, returns training window i's launches drawn ahead of time from those seeds (v2).
+    With task.physics == "ble" the balloon is BLE's (station_env.ble_fns): `days` = (training days, validation days),
+    one day of the year per record at its hour 0 for the sun; `launches` = (train(i, seeds), valid(i, seeds)) may
+    supply station_env.PhysMissions in place of missions_for's (each launch with its own day; e.g. BLE's start
+    draw); ble_reward adds BLE's power penalty to the reward. Validation then flies every launch to the end, a
+    failed balloon drifting on. validate(params), if given, returns the validation TWR50 per launch in place of
+    flying each validation record in turn (e.g. all records stacked in one call). Without these, the kinematic
+    path is unchanged.
     """
-    if task.name != "station_keeping" or task.n_balloons != 1 or task.physics != "kinematic" or task.sharing != "shared":
-        raise ValueError("QR-DQN trains one kinematic station-keeping balloon with the shared belief; train on the Gymnasium "
-                         "environment (any RL library) for physics='ble' or a fleet")
+    ble = task.physics == "ble"
+    if (task.name != "station_keeping" or task.n_balloons != 1 or task.physics not in ("kinematic", "ble")
+            or task.sharing != "shared"):
+        raise ValueError("QR-DQN trains one station-keeping balloon with the shared belief; train on the Gymnasium "
+                         "environment (any RL library) for a fleet")
+    if not ble and (days is not None or launches is not None or ble_reward):
+        raise ValueError("days, launches and ble_reward are for physics='ble'")
+    if ble and days is None and launches is None:
+        raise ValueError("physics='ble' needs each record's day of the year (days) or launches carrying their own")
     if min(steps, chunk, eval_every) <= 0 or train_missions > VALIDATION_SEED_OFFSET - TRAIN_SEED_OFFSET:
         raise ValueError("invalid training budget or overlapping mission seeds")
     config = qr_for_step(config, task.step_minutes)
@@ -100,20 +116,32 @@ def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: 
         raise ValueError("sigma_ms must be positive and finite")
     env = StationEnv.build(task, anchor).config._replace(sigma=sigma_ms)
 
-    def prepare(wind, seeds):
+    def prepare(wind, seeds, split=None, i=None):
         if not np.array_equal(levels, np.asarray(wind.truth.altitude_km)):
             raise ValueError("every training and validation record must share the altitude grid")
         if float(wind.truth.hours[-1] - wind.truth.hours[0]) < task.episode_hours + 36:
             raise ValueError("each record needs 24h history, the episode and 12h margin")
-        return missions_for(task, wind, seeds)
+        if not ble:
+            return missions_for(task, wind, seeds) if launch_table is None or split else launch_table(i, seeds)
+        if launches is not None:
+            m = launches[1 if split else 0](i, seeds)
+            if isinstance(m, station_env.PhysMissions):
+                return m
+        elif launch_table is not None and not split:
+            m = launch_table(i, seeds)
+        else:
+            m = missions_for(task, wind, seeds)
+        day = days[1 if split else 0][i]
+        return station_env.PhysMissions(m.start, m.station_lat, m.station_lon, jnp.full(m.station_lat.shape, day, jnp.float32))
 
-    train_cases = [prepare(wind, seeds) for wind, seeds in zip(training, train_groups)]
-    valid_cases = [prepare(wind, seeds) for wind, seeds in zip(validation, valid_groups)]
-    start, run, reset = qrdqn.make(config, env, anchor.truth, anchor.earlier, train_cases[0], dynamic=True)
+    train_cases = [prepare(wind, seeds, None, i) for i, (wind, seeds) in enumerate(zip(training, train_groups))]
+    valid_cases = [] if validate else [prepare(wind, seeds, "valid", i) for i, (wind, seeds) in enumerate(zip(validation, valid_groups))]
+    env_fns = station_env.ble_fns(ble_reward) if ble else None
+    start, run, reset = qrdqn.make(config, env, anchor.truth, anchor.earlier, train_cases[0], dynamic=True, env_fns=env_fns)
 
     @jax.jit
     def score(params, wind, missions):
-        return qrdqn.evaluate(params, config, env, wind.truth, wind.earlier, missions)
+        return qrdqn.evaluate(params, config, env, wind.truth, wind.earlier, missions, env_fns=env_fns)
 
     rng = np.random.default_rng([seed, 0xCAFE])
     order = []
@@ -143,7 +171,10 @@ def train_transfer(task: Task, training, validation, config: QRConfig, *, seed: 
         if not np.isfinite([row["reward"], row["loss"]]).all():
             raise FloatingPointError("nonfinite training reward or loss")
         if done % eval_every == 0 or done == steps:
-            values = np.concatenate([np.asarray(score(carry[0].params, w, m)) for w, m in zip(validation, valid_cases)])
+            if validate is not None:
+                values = np.asarray(validate(carry[0].params))
+            else:
+                values = np.concatenate([np.asarray(score(carry[0].params, w, m)) for w, m in zip(validation, valid_cases)])
             if not np.all((values >= 0) & (values <= 1)):
                 raise FloatingPointError("invalid validation scores")
             row["validation_twr50"] = float(values.mean(dtype=np.float64))
