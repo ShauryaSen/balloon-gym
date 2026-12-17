@@ -336,3 +336,40 @@ Adds the non-learned reference row to [v2_test](sources/v2_test.md). Each contro
   0.20). Not wind realism alone: training box exits per episode end differ (BLE 0.17, random wind 0.26, ERA5 0.34,
   calibrated 0.48, original 0.62). Per seed and build checks: [matched](sources/matched.md), `matched.png`, built by
   `sources/matched.py` from `sources/matched.json`. Nothing retrained or rescored.
+
+## Second learner: PPO on the station-keeping table · ppo1 (plan written 00:05 ET Dec 17, before any tuning run was scored)
+
+Question: does the ranking of training-weather sources hold when the learner is PPO instead of QR-DQN setup C?
+Knobs: learner (QR-DQN vs PPO) and training weather are **scientific**; PPO's hyperparameters are **nuisance**
+(tuned once, on `limited`, 2021 only, then frozen); environment, observation, reward, 128 balloons, launch tables,
+budget, validation, test, checkpoint rule and scorer are **fixed** (identical to v2).
+
+- **Code.** New files only: `v2/scripts/transfer_train_ppo.py` (PPO with v2's schedule: windows, launch tables,
+  41,728 launches, 2021 validation every 5,000 vector steps, `params_best.npz` = best 2021 TWR50; resumes after
+  preemption from `state.pkl`, checked bit-identical on CPU), `v2/scripts/transfer_eval_ppo.py` (runs
+  `transfer_eval.py` unchanged with its three policy hooks swapped), `v2/scripts/ppo1_run.sh`. The QR-DQN path is
+  untouched. Snapshot `/share/dean/sps252/balloongym-transfer/ppo1` (`SHA256SUMS`), reusing `v2/sets` and
+  `v2/tables` (by symlink).
+- **PPO.** Categorical policy over up/stay/down; separate actor and critic, 2 tanh hidden layers of 256 (3 linear
+  layers, as setup C); GAE bootstrapped at every rollout end (episodes end on time, no clock in the observation);
+  rewards scaled by 1 − γ; Adam, global-norm clip 0.5, learning rate annealed linearly to 0 over the run's
+  steps; greedy (arg max) action for validation and test. Defaults (c0): lr 3e-4, rollout 240 vector steps,
+  4 epochs, 8 minibatches, γ 0.993 per 3-min step (QR-DQN's), λ 0.95, clip 0.2, entropy 0.01, value 0.5,
+  repeat 1. `repeat` k holds each action for k env steps (a decision every 3k min, reward the discounted sum) and
+  is flown the same way in validation and test. Reason: a GPU smoke of c0 (job 153085, 1.2M transitions, limited)
+  stayed near the uniform policy (3.9 h, drift-like); per-step i.i.d. action noise does not move altitude, which is
+  why BLE gives QR-DQN MarcoPolo exploration. The smoke's 2021 numbers are counted as a look at c0.
+- **Tuning (2021 only).** Arm `limited`, seeds 101 and 102 (not the table's 1–5), 48,000 vector steps
+  (6.14M transitions), validation every 2,400. Score = 2021 hours of 48 averaged over the evaluations in the last
+  quarter (≥ 36,000 steps, 6 evaluations), then over the 2 seeds. At most 12 configurations in two rounds of up to 6;
+  round 2 is chosen after reading round 1. Frozen = the highest score (ties within 0.1 h go to the earlier config).
+  No 2022 file is opened.
+- **Gate.** The frozen configuration's tuning score must be ≥ 11.0 h; otherwise stop after tuning and report.
+  (QR-DQN reference on the same panel: 13.98 ± 0.15 last quarter at 40M; planner 12.47; drift 3.49.)
+- **Full runs.** Frozen config, 312,500 vector steps (40M transitions), seeds 1–5, arms in order `limited`,
+  `original`, `cbottle_calibrated_24`, `gp_fitted_24`, `era5_1y`; whole arms only, within 70 GPU-h and 40 CPU-core-h
+  (sacct, all attempts). 2021 is reported as v2 does (last-quarter mean, 30M–40M) and as the best checkpoint's value.
+- **2022.** Once, at the end, for arms with all 5 seeds: `transfer_eval_ppo.py` on
+  `records/era5_test_coarse/manifest.json`, σ 3.2, `--coast`, each seed's `params_best.npz`. Check: coast rows equal
+  v2's drift rows. **Reading rule (fixed now):** the source ranking holds under PPO if the ordering of arm means on
+  2022 matches QR-DQN's for every pair whose QR-DQN gap exceeds the larger seed s.d.
