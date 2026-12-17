@@ -117,3 +117,28 @@ def test_the_references_fly_bles_balloon(wind):
     assert 0.0 <= benchmark.evaluate(st, wind, "coast", seeds=[0])["value"][0] <= 1.0
     with pytest.raises(ValueError):
         make_task("reach", physics="realistic")
+
+
+@pytest.mark.fast
+def test_start_compiles_on_first_call():
+    physics.CEILING_PA = None  # as on import: the ceiling is computed on first use, here inside jit and vmap
+    ph = jax.jit(jax.vmap(lambda km: physics.start(km, 0.0, 30.0, 30.0, 181.0)))(jnp.array([17.0, 20.5]))
+    assert physics.CEILING_PA == pytest.approx(physics.ceiling_pa()) and np.isfinite(ph.pressure).all()
+
+
+@pytest.mark.fast
+def test_a_policy_function_flies_bles_balloon(wind):
+    st = make_task("station_keeping", step_minutes=30, n_moves=8, physics="ble")
+    out = benchmark.evaluate(st, wind, lambda obs: jnp.where(obs[-3] > 0.5, physics.DOWN, physics.STAY), seeds=[0, 1])
+    assert ((out["score"] >= 0) & (out["score"] <= 1)).all() and (out["failed"] == 0).all()
+    assert (out["battery_min_wh"] > 0).all() and (out["battery_min_wh"] <= physics.START_SOC * physics.BATTERY_WH).all()
+    drift = benchmark.evaluate(st, wind, "drift", seeds=[0, 1])
+    assert drift["score"].shape == (2,) and "failed" in drift
+
+
+@pytest.mark.fast
+def test_the_pump_efficiency_is_bles_as_scipy_reads_it():
+    # BLE's acs.get_fan_efficiency(ratio, get_most_efficient_power(ratio)), measured in BLE's venv (scipy 1.7.1)
+    for ratio, eff in ((1.06, 0.30933), (1.09, 0.03733), (1.12, 0.29867), (1.2, 0.0), (1.3, 0.23)):
+        watts = jnp.interp(ratio, *physics._PR_POWER)
+        assert float(physics._efficiency(jnp.asarray(ratio), watts)) == pytest.approx(eff, abs=1e-4)

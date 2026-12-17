@@ -1,0 +1,552 @@
+{
+ "hardware": {
+  "node": "dean-compute-02 (every job measured here; the existing runs in 3c\u20133d elsewhere, as stated)",
+  "CPU": "Intel Xeon Gold 6448Y (lscpu)",
+  "GPU": "NVIDIA RTX 6000 Ada Generation, 49,140 MiB, driver 580.159.03 (nvidia-smi)"
+ },
+ "versions": {
+  "BLE": "commit 72082fe (balloon-learning-environment 1.0.2), Python 3.9.25, jax/jaxlib 0.3.0, TensorFlow 2.7.0rc1, numpy 1.19.5, gym 0.21.0",
+  "BalloonGym": "v2 at b0eb691 (clean), Python 3.11.17, jax 0.10.2, gymnasium 1.4.0, numpy 2.4.6"
+ },
+ "ble_install": [
+  {
+   "attempt": "1",
+   "job": 146183,
+   "what": "uv 0.x `uv pip install -r requirements.txt` (pinned, as shipped)",
+   "result": "**fails**: uv rejects the pinned `gin==0.1.6` (non-PEP 625 sdist filename)",
+   "time": "37 s to failure"
+  },
+  {
+   "attempt": "2",
+   "job": 146319,
+   "what": "pip 26 (README's tool), `pip install -r requirements.txt`",
+   "result": "**fails**: `gym==0.21.0` does not build with current setuptools (invalid `extras_require`)",
+   "time": "15 s to failure"
+  },
+  {
+   "attempt": "3",
+   "job": 146400,
+   "what": "+ pip 23.0.1, `setuptools<66`, `wheel<0.40` in pip's build envs (`PIP_CONSTRAINT`)",
+   "result": "**fails**: `jaxlib==0.3.0` is no longer on PyPI (oldest 0.4.18)",
+   "time": "17 s to failure"
+  },
+  {
+   "attempt": "4",
+   "job": 146493,
+   "what": "+ `-f https://storage.googleapis.com/jax-releases/jax_releases.html` (jaxlib 0.3.0 from Google's archive). No pin changed.",
+   "result": "**installs**; `eval --agent=station_seeker --suite=micro_eval` runs (1 episode, 1 min 11 s incl. imports). CPU only.",
+   "time": "7 min 44 s pip; 8 min 41 s from clone to installed (empty cache)"
+  },
+  {
+   "attempt": "5 (GPU)",
+   "job": 147355,
+   "what": "attempt 4 with `jaxlib==0.3.0+cuda11.cudnn82` (jax_cuda_releases) and CUDA 11 / cuDNN 8 from NVIDIA's pip wheels (`nvidia-*-cu11`), `LD_LIBRARY_PATH`, `XLA_FLAGS=--xla_gpu_cuda_data_dir=\u2026`, ptxas on `PATH`",
+   "result": "**installs**; JAX 0.3.0 sees the RTX 6000 Ada and runs a matmul on it",
+   "time": "7 min 0 s (reused attempt 4's pip cache)"
+  },
+  {
+   "attempt": "6 (training)",
+   "job": 148011,
+   "what": "attempt 5 with `tensorflow-probability==0.15.0` in place of the pinned `tensorflow-probability==0.16.0` + `tfp-nightly==0.15.0.dev20211104`",
+   "result": "**`train.py` runs**. With the pins as shipped it fails at import (job 147617): tfp 0.16 requires TensorFlow \u2265 2.8, TF is pinned to 2.7.0rc1. `eval.py` escapes this only by its import order.",
+   "time": "one `pip uninstall` + one `pip install`"
+  },
+  {
+   "attempt": "README route",
+   "job": 146724,
+   "what": "`pip install --upgrade pip; pip install balloon_learning_environment` (PyPI, unpinned)",
+   "result": "**installs** 1.0.1 (jax 0.4.30, TensorFlow 2.20, numpy 2.0.2, gym 0.25.2) but the README's `eval` command **fails**: `cannot import name 'dates' from 'matplotlib'` (matplotlib is not a declared dependency). Not pursued.",
+   "time": "9 min 16 s pip"
+  }
+ ],
+ "ble_speed": {
+  "host": "dean-compute-02.cs.cornell.edu",
+  "make_s": 3.7580065689980984,
+  "python": "3.9.25",
+  "versions": {
+   "jax": "0.3.0",
+   "tensorflow": "2.7.0-rc1",
+   "numpy": "1.19.5",
+   "gym": "0.21.0",
+   "jax_backend": "cpu"
+  },
+  "first_reset_s": 0.07683485839515924,
+  "reset_median_s": 0.0700634690001607,
+  "agents": {
+   "random": {
+    "create_s": 8.5415318608284e-05,
+    "episodes": [
+     {
+      "seed": 5000,
+      "steps": 960,
+      "env_s": 14.126219376921654,
+      "agent_s": 0.010783378034830093,
+      "twr50": 0.0,
+      "done": false
+     },
+     {
+      "seed": 5001,
+      "steps": 960,
+      "env_s": 14.047224219888449,
+      "agent_s": 0.010777552612125874,
+      "twr50": 0.0125,
+      "done": false
+     },
+     {
+      "seed": 5002,
+      "steps": 960,
+      "env_s": 14.25065833516419,
+      "agent_s": 0.010824623517692089,
+      "twr50": 0.0,
+      "done": false
+     },
+     {
+      "seed": 5003,
+      "steps": 960,
+      "env_s": 14.123504013754427,
+      "agent_s": 0.010734163224697113,
+      "twr50": 0.23541666666666666,
+      "done": false
+     },
+     {
+      "seed": 5004,
+      "steps": 960,
+      "env_s": 14.106056096963584,
+      "agent_s": 0.01082317903637886,
+      "twr50": 0.0,
+      "done": false
+     }
+    ],
+    "steps_per_s_median": 67.92017991911173,
+    "env_steps_per_s_median": 67.9718006993935,
+    "n_episodes": 5
+   },
+   "station_seeker": {
+    "create_s": 0.00018036272376775742,
+    "episodes": [
+     {
+      "seed": 5000,
+      "steps": 960,
+      "env_s": 14.185785921290517,
+      "agent_s": 5.546265336684883,
+      "twr50": 0.2947916666666667,
+      "done": false
+     },
+     {
+      "seed": 5001,
+      "steps": 960,
+      "env_s": 14.133834240958095,
+      "agent_s": 5.4747474482283,
+      "twr50": 0.034375,
+      "done": false
+     },
+     {
+      "seed": 5002,
+      "steps": 960,
+      "env_s": 14.213926481083035,
+      "agent_s": 5.666213666088879,
+      "twr50": 0.0,
+      "done": false
+     },
+     {
+      "seed": 5003,
+      "steps": 960,
+      "env_s": 13.83355771470815,
+      "agent_s": 5.43598582688719,
+      "twr50": 0.946875,
+      "done": false
+     },
+     {
+      "seed": 5004,
+      "steps": 960,
+      "env_s": 14.09656486287713,
+      "agent_s": 5.383965295739472,
+      "twr50": 0.06354166666666666,
+      "done": false
+     }
+    ],
+    "steps_per_s_median": 48.95815593482797,
+    "env_steps_per_s_median": 67.92212103478894,
+    "n_episodes": 5
+   },
+   "perciatelli44": {
+    "create_s": 0.051312072202563286,
+    "episodes": [
+     {
+      "seed": 5000,
+      "steps": 960,
+      "env_s": 14.416863629594445,
+      "agent_s": 0.6391364820301533,
+      "twr50": 0.24583333333333332,
+      "done": false
+     },
+     {
+      "seed": 5001,
+      "steps": 960,
+      "env_s": 14.256483241915703,
+      "agent_s": 0.6321690399199724,
+      "twr50": 0.0875,
+      "done": false
+     },
+     {
+      "seed": 5002,
+      "steps": 960,
+      "env_s": 13.804295387119055,
+      "agent_s": 0.6281544268131256,
+      "twr50": 0.0,
+      "done": false
+     },
+     {
+      "seed": 5003,
+      "steps": 960,
+      "env_s": 14.00697462912649,
+      "agent_s": 0.6295305965468287,
+      "twr50": 0.859375,
+      "done": false
+     },
+     {
+      "seed": 5004,
+      "steps": 960,
+      "env_s": 14.18260633572936,
+      "agent_s": 0.6335907801985741,
+      "twr50": 0.7229166666666667,
+      "done": false
+     }
+    ],
+    "steps_per_s_median": 64.79395437901985,
+    "env_steps_per_s_median": 67.68854590439639,
+    "n_episodes": 5
+   }
+  },
+  "profile_episode": {
+   "seed": 9000,
+   "steps": 960,
+   "env_s": 18.20043270662427,
+   "agent_s": 7.149248589761555,
+   "twr50": 1.0,
+   "done": false
+  }
+ },
+ "ble_small": [
+  {
+   "agent": "`station_seeker`",
+   "job": 147335,
+   "wall": "32:52.43",
+   "n": 100,
+   "twr50_mean": 0.2567083333333333,
+   "twr50_se": 0.028217197212063595,
+   "reference": "\u2014"
+  },
+  {
+   "agent": "`perciatelli44`",
+   "job": 147337,
+   "wall": "24:55.50",
+   "n": 100,
+   "twr50_mean": 0.3031979166666667,
+   "twr50_se": 0.030656600369992765,
+   "reference": "31.78 \u00b1 0.60 % on 10,000 seeds (**cited**, Pasetsky et al., arXiv 2511.07761)"
+  }
+ ],
+ "ble_train": {
+  "rows": [
+   [
+    "command",
+    "`python -m balloon_learning_environment.train --base_dir=\u2026 --agent=quantile` (defaults: quantile.gin, generative wind, 50 episodes per iteration), stopped by `timeout 1800`"
+   ],
+   [
+    "hardware",
+    "1 \u00d7 RTX 6000 Ada (JAX initialised the GPU backend: no CPU-fallback warning in the log), 4 CPU cores allocated; 4 cores busy (sacct TotalCPU 1:58:50 over 30:01 elapsed); max RSS 2.6 GB"
+   ],
+   [
+    "episodes finished in 30 min",
+    "43 (41,280 transitions)"
+   ],
+   [
+    "measurement window",
+    "23.4 min (32,640 transitions), from the first episode ending \u2265 5 min after episode 0 ended, to the last; no checkpoint fell inside (one per 50 episodes)"
+   ],
+   [
+    "transitions per second",
+    "**23.2**"
+   ],
+   [
+    "seconds per 960-step episode",
+    "41.3"
+   ],
+   [
+    "implied wall time for 40M transitions (setup C's budget), extrapolated",
+    "19.9 days",
+    "extrapolated from the measured rate, not run"
+   ]
+  ],
+  "tps": 23.229027468122155,
+  "window_s": 1405.138465,
+  "transitions": 41280
+ },
+ "bg_single": {
+  "mode": "single",
+  "record": "/home/sps252/balloongym-transfer/records/era5_val/era5_tropics_2021-01_l18_6h.npz",
+  "host": "dean-compute-02.cs.cornell.edu",
+  "jax": "0.10.2",
+  "backend": "cpu",
+  "make_s": 9.709284790791571,
+  "first_reset_s": 1.4252054495736957,
+  "first_step_s": 2.1184110417962074,
+  "reset_median_s": 0.00033163046464324,
+  "resets_s": [
+   0.0006724577397108078,
+   0.00040457677096128464,
+   0.00034175068140029907,
+   0.00032949820160865784,
+   0.00028413161635398865,
+   0.0003521619364619255,
+   0.00035186391323804855,
+   0.00034363754093647003,
+   0.000308268703520298,
+   0.0003103930503129959,
+   0.00033343397080898285,
+   0.0003426056355237961,
+   0.0003118375316262245,
+   0.0003301622346043587,
+   0.0002603316679596901,
+   0.0003330986946821213,
+   0.000345524400472641,
+   0.00028012972325086594,
+   0.000318821519613266,
+   0.0003065411001443863
+  ],
+  "episodes": [
+   {
+    "steps": 960,
+    "seconds": 0.36441198363900185,
+    "score": 0.01979166641831398
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36081432085484266,
+    "score": 0.03333333507180214
+   },
+   {
+    "steps": 960,
+    "seconds": 0.3625188171863556,
+    "score": 0.014583333395421505
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36041855346411467,
+    "score": 0.02708333358168602
+   },
+   {
+    "steps": 960,
+    "seconds": 0.3676839778199792,
+    "score": 0.03437500074505806
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36512744426727295,
+    "score": 0.03020833246409893
+   },
+   {
+    "steps": 960,
+    "seconds": 0.371092963963747,
+    "score": 0.3125
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36690760497003794,
+    "score": 0.02291666716337204
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36529622972011566,
+    "score": 0.04270833358168602
+   },
+   {
+    "steps": 960,
+    "seconds": 0.36443808302283287,
+    "score": 0.03541666641831398
+   }
+  ],
+  "gym_steps_per_s_median": 2631.7056417842837,
+  "scan_compile_s": 3.020933836698532,
+  "scan_episode_s": [
+   0.002842634916305542,
+   0.002579853869974613,
+   0.0025597242638468742,
+   0.002550761215388775,
+   0.002571350894868374
+  ],
+  "n_moves": 960,
+  "scan_steps_per_s_median": 373344.6111597857,
+  "affinity": [
+   20
+  ]
+ },
+ "bg_batched": {
+  "mode": "batched",
+  "record": "/home/sps252/balloongym-transfer/records/era5_val/era5_tropics_2021-01_l18_6h.npz",
+  "host": "dean-compute-02.cs.cornell.edu",
+  "jax": "0.10.2",
+  "device": "cuda:0",
+  "device_kind": "NVIDIA RTX 6000 Ada Generation",
+  "n_moves": 960,
+  "rows": [
+   {
+    "check_reward_obs_moves_inside": [
+     11261.74609375,
+     8709.9404296875,
+     960.0,
+     37.3359375
+    ],
+    "balloons": 128,
+    "compile_plus_first_s": 10.042859684675932,
+    "episode_s": [
+     0.2784223137423396,
+     0.27250590082257986,
+     0.3691022349521518,
+     0.36221275944262743,
+     0.3666742956265807
+    ],
+    "steps_per_s_median": 339248.1264025254,
+    "episode_median_s": 0.36221275944262743
+   },
+   {
+    "check_reward_obs_moves_inside": [
+     94350.9140625,
+     69781.9765625,
+     960.0,
+     42.5146484375
+    ],
+    "balloons": 1024,
+    "compile_plus_first_s": 7.772410801611841,
+    "episode_s": [
+     0.3560753120109439,
+     0.3621072396636009,
+     0.35278128925710917,
+     0.3634968316182494,
+     0.355304186232388
+    ],
+    "steps_per_s_median": 2760764.273288867,
+    "episode_median_s": 0.3560753120109439
+   },
+   {
+    "check_reward_obs_moves_inside": [
+     365095.375,
+     279189.40625,
+     960.0,
+     41.7587890625
+    ],
+    "balloons": 4096,
+    "compile_plus_first_s": 7.8719671461731195,
+    "episode_s": [
+     0.3579141078516841,
+     0.35566681530326605,
+     0.35595445055514574,
+     0.35636259987950325,
+     0.3560906881466508
+    ],
+    "steps_per_s_median": 11042580.249614943,
+    "episode_median_s": 0.3560906881466508
+   },
+   {
+    "check_reward_obs_moves_inside": [
+     1444111.125,
+     1116703.625,
+     960.0,
+     41.25128173828125
+    ],
+    "balloons": 16384,
+    "compile_plus_first_s": 7.677861229516566,
+    "episode_s": [
+     0.356988244690001,
+     0.2851950004696846,
+     0.2716429801657796,
+     0.27204411942511797,
+     0.2719351453706622
+    ],
+    "steps_per_s_median": 57816504.298044264,
+    "episode_median_s": 0.27204411942511797
+   }
+  ]
+ },
+ "bg_train": [
+  {
+   "runs": "matched2, all 15 (job array 90990)",
+   "gpu": "RTX 6000 Ada (sacct: every run)",
+   "wall": "59.8 min (54.0\u201372.6)",
+   "tps": 11145.85146115741,
+   "source": "last `minutes` in `curve.jsonl` (includes 63 validations of 128 launches)"
+  },
+  {
+   "runs": "v2, all 55 completed",
+   "gpu": "RTX 6000 Ada, A6000 or H100 NVL (logs; requeues overwrite logs, so not per run)",
+   "wall": "65.2 min (53.6\u201394.7)",
+   "tps": 10217.18882868245,
+   "source": "as above"
+  }
+ ],
+ "bg_score": [
+  {
+   "jobs": "34271\u201334276 (5 jobs)",
+   "what": "6 controllers (5 seeds + drift) \u00d7 384 launches = 2,304 flights, `transfer_eval.py`",
+   "wall": "1:52\u20132:08",
+   "hardware": "dean-compute-02, 3 CPU cores, JAX on CPU"
+  },
+  {
+   "jobs": "34277\u201334282 (6 jobs)",
+   "what": "the same, other arms",
+   "wall": "2:00\u20132:20",
+   "hardware": "scaglione-cpu-02/03/05, 3 CPU cores"
+  },
+  {
+   "jobs": "103426",
+   "what": "matched2: 15 policies + drift on 384 launches (6,144 flights)",
+   "wall": "4:10",
+   "hardware": "dean-cpu-01, 3 CPU cores"
+  }
+ ],
+ "usability": [
+  [
+   "fresh install, time (dean-compute-02, empty pip cache)",
+   "8 min 41 s clone to working CPU install (attempt 4); GPU needs attempt 5 (7 min more)",
+   "2 min 6 s `pip install -e .` (CPU); `[gpu]` extra 2 min 43 s more (job 146824)",
+   "measured"
+  ],
+  [
+   "fresh install, commands (after making a venv)",
+   "8 to a working CPU install: `git clone`, `git checkout 72082fe`, `cd`, `pip install pip==23.0.1 'setuptools<66' 'wheel<0.40'`, write a constraints file, `export PIP_CONSTRAINT=\u2026`, `pip install -r requirements.txt -f <jax archive>`, `pip install --no-deps -e .`; GPU training adds 1 + 1 + 3 (jaxlib CUDA wheel, NVIDIA libs, three env vars) and the tfp swap 2",
+   "3: `git clone`, `cd v2`, `pip install -e .` (`.[gpu]` for CUDA); Python \u2265 3.10",
+   "measured"
+  ],
+  [
+   "documented one-line install works as written",
+   "no (README route fails at `eval`, pinned file fails on three counts)",
+   "yes (README's `pip install -e .`, then `examples/quickstart.py` runs, 24 s)",
+   "measured"
+  ],
+  [
+   "(a) lines to run one episode with your own controller",
+   "14 (`ble_controller.py`: subclass `agent.Agent` with 3 methods, `eval_lib.eval_agent` on `micro_eval`); fails in the pinned env unless `balloon_env` is imported first (tfp/TF check), runs in the attempt-6 env",
+   "5 (`bg_controller.py`: a function of the observation, `bg.evaluate`)",
+   "measured (line count: non-blank, non-comment; both run)"
+  ],
+  [
+   "(b) lines to plug in a different wind",
+   "11 (`ble_wind.py`: subclass `WindField`, point queries in km from the station, pass `wind_field_factory=`); BLE adds its simplex noise on top",
+   "5 (`bg_wind.py`: arrays on a lat/lon/altitude/time grid, `bg.from_arrays`); also `bg.load(record)`, `sources.Generator` for training",
+   "measured (both run)"
+  ],
+  [
+   "tasks shipped",
+   "1: station keeping (`BalloonLearningEnvironment-v0`)",
+   "3 benchmark tasks (station keeping, area coverage, targeted observation) + 3 on hold (reach, max distance, waypoints)",
+   "measured (registries, README)"
+  ],
+  [
+   "multi-balloon API",
+   "no (one balloon per env; no vector env)",
+   "yes: fleets (`n_balloons`, the two fleet tasks), `gym.make_vec`, and pure-JAX `vmap` (3b)",
+   "measured (code)"
+  ]
+ ]
+}
