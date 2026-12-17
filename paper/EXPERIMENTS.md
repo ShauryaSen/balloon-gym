@@ -373,3 +373,14 @@ budget, validation, test, checkpoint rule and scorer are **fixed** (identical to
   `records/era5_test_coarse/manifest.json`, σ 3.2, `--coast`, each seed's `params_best.npz`. Check: coast rows equal
   v2's drift rows. **Reading rule (fixed now):** the source ranking holds under PPO if the ordering of arm means on
   2022 matches QR-DQN's for every pair whose QR-DQN gap exceeds the larger seed s.d.
+- **Tuning result (measured, 2021 validation, limited, 6.14M transitions, hours of 48: last-quarter mean, seeds 101 / 102 → mean).**
+  Round 1 (job 153486): c0 defaults 9.04 / 11.11 → 10.08; c1 repeat 10 12.84 / 12.76 → 12.80; c2 repeat 20 12.18 / 12.52 → 12.35;
+  c3 repeat 10 + entropy 0.03 12.79 / 13.01 → 12.90; c4 repeat 10 + lr 1e-3 12.54 / 13.29 → 12.92; c5 repeat 10 + γ 0.998 11.15 / 12.55 → 11.85.
+  Round 2 (job 154410; all repeat 10, lr 1e-3 unless stated): c6 entropy 0.03 13.37 / 13.64 → **13.51**; c7 c6 + rollout 480 13.41 / 13.46 → 13.44;
+  c8 c6 with repeat 5 13.04 / 12.55 → 12.80; c9 c6 + λ 0.98 13.36 / 12.83 → 13.10; c10 c6 + 8 epochs 12.87 / 13.06 → 12.97; c11 entropy 0.05 13.58 / 12.85 → 13.22.
+  Per run: `sources/ppo_tuning_runs.json`.
+- **Frozen (written 01:20 ET Dec 17, before any full run): c6** = PPOConfig defaults with `repeat` 10 (a decision every
+  30 min), `learning_rate` 1e-3, `entropy_coef` 0.03: 2 × 256 tanh, rollout 240 vector steps (24 decisions), 4 epochs, 8 minibatches,
+  γ 0.993 per 3-min step, λ 0.95, clip 0.2, value 0.5, grad-norm 0.5, Adam eps 1e-5, linear lr anneal over the run, 128 balloons.
+  c7 is within the 0.1 h tie margin and loses to the earlier config. Budget unchanged: 40M transitions.
+- **Gate: passed** (13.51 ≥ 11.0 h at 6.14M).
