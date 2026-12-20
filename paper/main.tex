@@ -60,96 +60,72 @@ Standardized simulation benchmarks have played an important role in advancing re
 Building2Building \citep{b2b}, for example, provides a configurable building control environment for studying generalization across diverse physical systems. BalloonGym adopts a similar approach to benchmark design, exposing the components of a practically motivated control domain through a common interface while providing standardized problems for algorithm evaluation.
 
 \section{The BalloonGym Suite}
-BalloonGym provides a common simulation framework for specifying balloon control problems. An environment is defined by a mission, a collection of balloons, an atmospheric environment and the information available to the controller. Researchers interact with the environment through a standardized interface for specifying control actions, receiving observations and evaluating mission performance.
+\label{sec:suite}
 
-\subsection{Balloon Dynamics}
-The horizontal motion of a stratospheric balloon is primarily determined by the atmospheric wind at its current location and altitude. Let $\mathbf{x}_t$ denote the horizontal position of a balloon, $z_t$ its altitude and $\mathbf{w}(\mathbf{x},z,t)$ the horizontal wind field. The balloon's horizontal dynamics can be approximated by
+BalloonGym separates three elements of a control problem: the dynamics that determine where a balloon travels, the information a controller can use to steer it, and the mission that determines which trajectories are useful. This separation allows a researcher to change the forecast shown to a controller while keeping the atmospheric winds fixed, or to evaluate different coordination strategies on the same fleet mission.
+
+\subsection{Balloon Dynamics and Atmospheric Environment}
+
+A balloon steers by moving between layers of air. A wind that carries it toward a station may be available only several kilometres above its current altitude. During the climb, winds at intermediate heights can carry the balloon farther from its goal. The value of a maneuver therefore depends on both the wind at the desired altitude and the time required to reach it.
+
+Let $\mathbf{x}_t$ denote horizontal position in local coordinates, $z_t$ altitude, $\mathbf{s}_t$ the vehicle state and $a_t$ the control command. For a horizontal wind field $\mathbf{w}$ and a vehicle model $f$, the motion of a balloon satisfies
 \[
-\dot{\mathbf{x}}_t = \mathbf{w}(\mathbf{x}_t,z_t,t).
+  \dot{\mathbf{x}}_t = \mathbf{w}(\mathbf{x}_t,z_t,t),
+  \qquad
+  \dot{z}_t = f(\mathbf{s}_t,a_t,t).
 \]
-The controller influences horizontal motion indirectly through its choice of altitude. Under a simplified model, the vertical dynamics are given by
-\[
-\dot{z}_t = f(z_t,a_t),
-\]
-where $a_t$ is the control action and $f$ determines the resulting vertical velocity subject to the balloon's operational constraints.
+The default model limits ascent and descent rates within a prescribed altitude band. A more detailed model, based on the powered superpressure balloon in BLE \citep{ble}, changes buoyancy by pumping air into an internal chamber or venting it. The pump draws energy from a solar-charged battery. In this setting, descending to reach a favorable wind can reduce the energy available for subsequent maneuvers.
 
-The separation between horizontal and vertical dynamics introduces a distinctive control structure. The controller must continually identify useful atmospheric currents and determine whether the benefit of accessing them justifies the time and resources required to change altitude.
-
-BalloonGym supports different levels of physical modeling. A simplified model permits altitude changes subject to prescribed ascent and descent limits, allowing researchers to isolate the navigation problem. A more detailed superpressure balloon model incorporates buoyancy, pressure, actuator dynamics and solar-powered energy storage, introducing additional constraints on the available control actions.
-
-These models enable investigations into the effects of physical complexity on controller design, including the relationship between navigation performance and energy consumption.
-
-\subsection{Atmospheric Environment}
-The atmosphere determines both the opportunities available to a balloon and the uncertainty under which it operates. BalloonGym represents atmospheric winds as spatially and temporally varying fields that can be supplied independently of the balloon model and mission.
-
-Atmospheric conditions can be obtained from historical weather records, generative atmospheric models or user-defined wind fields. This allows researchers to reproduce particular weather conditions, introduce controlled environmental variations or train controllers over diverse atmospheric scenarios.
-
-BalloonGym distinguishes between the atmospheric field governing the motion of the balloon and the atmospheric information available to the controller. Let $\mathbf{w}_t$ denote the underlying wind field and $\hat{\mathbf{w}}_t$ the corresponding forecast. The controller receives information derived from $\hat{\mathbf{w}}_t$, together with measurements collected by the balloon during flight.
-
-This separation allows researchers to independently investigate atmospheric dynamics and observation uncertainty. For example, the same atmospheric realization can be used to evaluate controllers under different levels of forecast accuracy, isolating the effect of information quality on decision-making.
-
-For standardized evaluation, we use atmospheric conditions derived from ERA5 \citep{era5}, a global atmospheric reanalysis that combines historical observations with numerical weather models.
+Researchers can supply historical, generated or custom wind fields. Each record specifies horizontal winds over latitude, longitude, altitude and time. A scenario pairs a weather record with a launch time and initial balloon positions and altitudes. Reference flights use ERA5, a reconstruction of historical atmospheric conditions from observations and a numerical weather model \citep{era5}. For example, a researcher can train controllers on winds sampled at different numbers of heights and evaluate them on the same full-resolution record.
 
 \subsection{Control Missions}
-BalloonGym introduces three missions that capture complementary challenges in stratospheric balloon control (Figure~\ref{fig:missions}).
+
+Figure~\ref{fig:missions} illustrates the three reference missions. Each lasts 48 hours. We score the resulting trajectories independently of the rewards used to train a controller.
 
 \input{missions}
 
-\paragraph{Station Keeping.}
-Station keeping requires a balloon to maintain proximity to a specified geographic location. This objective is motivated by applications such as providing persistent telecommunications services over a population center.
-
-At each decision step, the controller selects an altitude adjustment based on the balloon's current state and available atmospheric information. Performance is measured using the fraction of time spent within 50 km of the target station, denoted TWR50,
+\paragraph{Station keeping.}
+A balloon providing communications service to a community must remain near a fixed station $\mathbf{x}^{*}$. The controller may need to leave the service region temporarily to reach a wind that will return it to the station. We measure the fraction of flight time spent within 50 km of the station,
 \[
-\mathrm{TWR50} = \frac{1}{T}\sum_{t=1}^{T} \mathbb{1}\left[d(\mathbf{x}_t,\mathbf{x}^{*})\leq 50\,\text{km}\right],
+  \mathrm{TWR50} = \frac{1}{T}\sum_{t=1}^{T}
+  \mathbf{1}\!\left\{d(\mathbf{x}_t,\mathbf{x}^{*}) < 50\,\mathrm{km}\right\},
 \]
-where $\mathbf{x}^{*}$ is the station location and $d$ denotes geographic distance.
+where $d$ is geographic distance and $T$ is the number of equally spaced samples over the flight.
 
-This mission emphasizes long-horizon planning, disturbance rejection and decision-making under uncertain atmospheric conditions.
-
-\paragraph{Fleet Area Coverage.}
-Fleet area coverage requires multiple balloons to collectively maximize coverage of a geographic region. Each balloon provides coverage within a prescribed footprint, and overlapping footprints contribute only once to the total covered area.
-
-The objective is motivated by applications in distributed communications and persistent regional monitoring. A successful controller must balance the spatial distribution of the fleet against the changing availability of atmospheric currents.
-
-Let $\mathcal{R}$ denote the region of interest and $\mathcal{C}_{i,t}$ the coverage footprint of balloon $i$ at time $t$. Performance is measured by
+\begin{samepage}
+\paragraph{Fleet area coverage.}
+For regional monitoring, a fleet benefits from spreading out while keeping its sensing footprints inside the region of interest. Let $\mathcal{R}$ denote the region and $\mathcal{C}_{i,t}$ the footprint of balloon $i$ at time $t$. The score is the time average of the fraction of the region covered by at least one of the $N$ balloons,
 \[
-J_{\mathrm{coverage}} = \frac{1}{T}\sum_{t=1}^{T} \frac{\left|\mathcal{R}\cap \bigcup_{i=1}^{N}\mathcal{C}_{i,t}\right|}{|\mathcal{R}|}.
+  J_{\mathrm{coverage}} = \frac{1}{T}\sum_{t=1}^{T}
+  \frac{\left|\mathcal{R}\cap\bigcup_{i=1}^{N}\mathcal{C}_{i,t}\right|}{|\mathcal{R}|}.
 \]
-This mission introduces a cooperative control problem in which individually favorable trajectories may lead to redundant coverage and poor collective performance.
+We estimate area using a regular grid. Overlapping footprints contribute once, so a wind that keeps two balloons inside the region may still be a poor choice if it brings them together.
 
-\paragraph{Targeted Observation.}
-Targeted observation requires a fleet of balloons to visit geographically distributed sites during specified observation windows. This objective is motivated by scientific observation missions in which measurements are valuable only at particular locations and times.
+\end{samepage}
 
-Each observation opportunity consists of a target location and a time interval. An opportunity is completed if at least one balloon enters the target's observation radius during the corresponding interval. Performance is measured by the fraction of observation opportunities completed.
+\paragraph{Targeted observation.}
+Some measurements are useful only during a specified time window. A site visit counts once if any balloon comes within 50 km during its assigned window. In the reference mission, eight sites each open for six hours every twelve hours, yielding 32 opportunities. The score is the fraction completed. Sending a second balloon toward the same site can protect against a missed visit, but may leave another site out of reach.
 
-Unlike continuous area coverage, targeted observation requires controllers to reason explicitly about competing objectives and deadlines. A controller may need to abandon a nearby observation opportunity to preserve the possibility of completing several future observations.
+\subsection{Information and Control Interface}
 
-\begin{table}[ht]
-\centering\small
-\caption{The three BalloonGym missions.}
-\label{tab:missions}
-\resizebox{\linewidth}{!}{\begin{tabular}{@{}lll@{}}
-\toprule
-Mission & Primary objective & Principal control challenges \\
-\midrule
-Station keeping & Maintain proximity to a location & Planning and uncertainty \\
-Fleet area coverage & Maximize collective geographic coverage & Coordination and cooperation \\
-Targeted observation & Complete time-sensitive observations & Scheduling and long-horizon coordination \\
-\bottomrule
-\end{tabular}}
-\end{table}
+The wind field $\mathbf{w}$ moves the balloon. The controller instead receives information derived from a forecast $\hat{\mathbf{w}}$ and any available measurements along the flight path. The reference forecast uses the wind at the same location and altitude 24 hours earlier. A balloon can estimate the local wind from its displacement, but must infer conditions at heights it has yet to visit.
 
-\subsection{Configurability and Extensibility}
-A central objective of BalloonGym is to support research beyond a fixed collection of control tasks. The benchmark organizes configurable components into five categories, each corresponding to a different aspect of the control problem (Table~\ref{tab:questions}).
+At each decision, a controller combines atmospheric information with the balloon's state and mission progress. A station-keeping controller observes the distance and direction to the station. A targeted-observation controller also needs to know which sites remain unobserved and when their windows close. The station-keeping reference accepts an ascent, hold or descent command every three minutes. The fleet missions accept a bounded climb rate for each balloon every hour.
 
-\begin{table}[ht]
+Fleet control raises two distinct questions. \emph{Who chooses the actions?} A central controller can choose all commands jointly, or each balloon can select its own command. \emph{Who receives the measurements?} Balloons making separate decisions can still use a common wind estimate derived from measurements across the fleet. Sharing a wind estimate can therefore be studied separately from assigning actions jointly.
+
+\subsection{Configurability and Research Opportunities}
+
+Table~\ref{tab:questions} groups experimental choices into five components. To test how controllers adapt to tighter deadlines, for example, a researcher can shorten observation windows from six hours to two and compare the same controllers under each schedule.
+
+\begin{table}[htbp]
 \centering\small
 \caption{Research opportunities enabled by BalloonGym.}
 \label{tab:questions}
 \setlength{\tabcolsep}{4pt}
-\resizebox{\linewidth}{!}{\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}p{.20\linewidth}p{.23\linewidth}>{\raggedright\arraybackslash}p{.51\linewidth}@{}}
 \toprule
-Configurable component & Relevant RL research & Example research question \\
+\shortstack[l]{Configurable\\component} & Relevant RL research & Example research question \\
 \midrule
 Mission & Long-horizon planning & How should agents prioritize time-sensitive objectives? \\
 Balloon and fleet & Multi-agent RL & How can balloons coordinate to maximize collective coverage? \\
@@ -157,16 +133,10 @@ Environment & Generalization & How does atmospheric diversity affect policy robu
 Information & Partial observability & How should agents balance forecasts against local observations? \\
 Controller & Model-based RL & When does planning outperform learned control? \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
-Mission configurations determine the objective, duration, geographic region and temporal constraints of an experiment. Balloon and fleet configurations determine the physical capabilities, number and initial arrangement of the available vehicles. Environmental configurations specify the geographic and atmospheric conditions under which the mission takes place.
-
-The information available to the controller provides a further dimension of investigation. Researchers can study the value of atmospheric forecasts, onboard measurements and communication between balloons. In particular, a fleet of balloons can potentially act as a distributed sensing network, with measurements collected by one balloon informing the navigation decisions of others.
-
-These components allow researchers to formulate controlled experiments within a common domain. For example, researchers studying multi-agent coordination can investigate how the marginal benefit of communication changes with fleet size. Researchers studying decision-making under uncertainty can vary forecast accuracy while preserving the underlying atmospheric dynamics. Similarly, researchers developing atmospheric models can evaluate their utility through the performance of controllers trained using their generated winds.
-
-BalloonGym combines this flexibility with a collection of reference configurations that provide consistent conditions for comparing algorithms.
+A balloon that encounters a wind reversal can inform its neighbors before they reach that altitude. To measure the value of sharing, a researcher could replay the same launches with the same controller and forecast, estimating winds first from each balloon's own readings and then from the entire fleet's readings. Repeating this comparison with two, four and eight balloons would reveal how the benefit of sharing varies with fleet size.
 
 \section{Computational Efficiency and Standardized Evaluation}
 \subsection{Computational Efficiency}
