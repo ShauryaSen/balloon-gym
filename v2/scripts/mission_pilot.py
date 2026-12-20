@@ -13,6 +13,7 @@ steering rule predicts with the persistence forecast only.
 from __future__ import annotations
 
 import argparse
+import ast
 import dataclasses
 import json
 import sys
@@ -62,8 +63,9 @@ def main(argv=None) -> dict:
     p.add_argument("--task", default="both", choices=[*TASKS, "both"])
     p.add_argument("--seeds", default="0-3")
     p.add_argument("--out", help="write config, rows and summary as JSON")
-    for f in dataclasses.fields(PilotConfig):
-        p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
+    for f in dataclasses.fields(PilotConfig):  # explicit positions, sites and windows as Python literals: --centre "(0, 30)"
+        scalar = isinstance(f.default, (int, float, str))
+        p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default) if scalar else ast.literal_eval, default=f.default)
     args = p.parse_args(argv)
     values = {f.name: getattr(args, f.name) for f in dataclasses.fields(PilotConfig)}
     values["day_of_year"] = records.day_of_year(args.wind) or values["day_of_year"]

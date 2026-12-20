@@ -177,6 +177,27 @@ BalloonGym is implemented using JAX, enabling parallel execution of balloon dyna
 
 In our experiments, training a station-keeping controller using 128 parallel balloons and 40 million environment transitions required a median of approximately 60 minutes on a single NVIDIA RTX 6000 Ada GPU using the simplified balloon model.
 
+Table~\ref{tab:speed} reports environment throughput for a three-minute station-keeping step. On one CPU core, the jitted environment executes 373,345 steps per second and the Gymnasium interface 2,632, compared with 68 for the Balloon Learning Environment. Batched on one GPU, throughput grows from 0.34 million steps per second at 128 parallel balloons to 57.8 million at 16,384, and a 960-step episode takes under 0.4 seconds at every batch size. BLE's shipped trainer processes 23.2 transitions per second, so the 40 million transitions above would take an estimated 20 days. Scoring six controllers on the 384-launch reference evaluation takes about two minutes on three CPU cores. These comparisons are not like for like: BLE integrates a more detailed balloon in ten-second sub-steps and refreshes a Gaussian-process wind estimate over 181 pressure levels at every step, and it provides no batched interface.
+
+\begin{table}[ht]
+\centering\small
+\caption{Environment throughput for one three-minute station-keeping step, measured on the same cluster (steps per second).}
+\label{tab:speed}
+\begin{tabular}{@{}llr@{}}
+\toprule
+Environment & Hardware & Steps per second \\
+\midrule
+Balloon Learning Environment & 1 CPU core & 68 \\
+BalloonGym, Gymnasium interface & 1 CPU core & 2,632 \\
+BalloonGym, jitted JAX interface & 1 CPU core & 373,345 \\
+BalloonGym, 128 balloons & 1 GPU & 0.34M \\
+BalloonGym, 1,024 balloons & 1 GPU & 2.8M \\
+BalloonGym, 4,096 balloons & 1 GPU & 11.0M \\
+BalloonGym, 16,384 balloons & 1 GPU & 57.8M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 This computational efficiency makes it practical to repeat training across multiple random initializations, investigate alternative environmental configurations and evaluate controllers over large collections of atmospheric scenarios.
 
 \subsection{Standardized Evaluation}
@@ -240,7 +261,7 @@ These results motivate several directions for algorithm development. In area cov
 
 \section{Research Enabled by BalloonGym}
 \label{sec:studies}
-Beyond establishing reference performance, BalloonGym enables controlled investigations into the factors that influence balloon navigation. We present two exploratory studies demonstrating how independently varying components of the simulation can provide insight into reinforcement learning and planning under atmospheric uncertainty.
+Beyond establishing reference performance, BalloonGym enables controlled investigations into the factors that influence balloon navigation. We present five exploratory studies demonstrating how independently varying components of the simulation can provide insight into reinforcement learning and planning under atmospheric uncertainty.
 
 \subsection{How much atmospheric detail is necessary for learning?}
 The atmospheric resolution required to train effective balloon controllers is an important consideration in simulator design. Representing atmospheric conditions at a large number of altitudes increases data requirements, while insufficient vertical resolution may remove wind structures that are essential for navigation.
@@ -291,6 +312,77 @@ The planner substantially outperforms the learned controller when forecasts are 
 
 This finding highlights the importance of specifying information assumptions when comparing control algorithms. It also motivates the development of approaches that combine the advantages of explicit planning under accurate forecasts with learned strategies for operating under uncertainty.
 
+The planning horizon interacts with forecast error in the same way. On the July 2022 records with 3.2\,m/s forecast error, shortening the station-keeping planner's horizon from 12 hours to 3 hours raises its time within 50\,km from 5.6\% to 6.9\%, while the same 12-hour planner given the true wind reaches 10.8\% (32 launches). A long horizon is valuable only when the forecast it extrapolates is reliable.
+
+\subsection{Does sharing measurements help a fleet?}
+\label{sec:sharing}
+BalloonGym separates what each balloon can measure from how the fleet decides. We vary both for a station-keeping fleet: each balloon's wind estimate is corrected either by the whole fleet's measurements (shared) or by its own alone, and the planner either chooses the fleet's altitudes jointly or lets each balloon plan independently. Credit accrues while any balloon is within 50\,km of the station. All variants fly the same 32 launches in the July 2022 records.
+
+\begin{table}[ht]
+\centering\small
+\caption{Station keeping with fleets of different sizes: share of time some balloon is within 50\,km (\%), July 2022, 32 launches. Measurements are shared across the fleet or kept by each balloon; planning is joint or independent. The last column plans jointly on the true wind.}
+\label{tab:sharing}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Joint planning} & \multicolumn{2}{c}{Independent planning} & \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Balloons & Drift & Shared & Own & Shared & Own & True wind \\
+\midrule
+1 & 3.0 & 5.6 & -- & -- & -- & 10.8 \\
+2 & 3.4 & 8.8 & 8.4 & 8.5 & 10.4 & 14.9 \\
+4 & 4.6 & 14.3 & 12.0 & 12.9 & 14.4 & 18.3 \\
+8 & 6.8 & 20.6 & 16.7 & 21.9 & 21.4 & 25.1 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Fleet size dominates: eight balloons hold the station almost four times as long as one under the reference planner, while a drifting fleet gains far less (3.0\% to 6.8\%; Table~\ref{tab:sharing}). When the fleet plans jointly, restricting each balloon to its own measurements costs 2.3 points at four balloons and 3.9 at eight, consistent with joint plans needing a common picture of the wind. When balloons plan independently, sharing does not help: balloons using only their own measurements do as well or slightly better. With 32 launches these differences lie within the launch-to-launch variation, and none of the cooperative variants approaches the true-wind planner. Measuring the value of communication precisely, and designing fleets that gather information deliberately, remain open problems for which BalloonGym provides the controls: every fleet mission exposes shared, private and forecast-only information with optional communication delay.
+
+\subsection{How much does performance vary across seasons?}
+\label{sec:seasons}
+Stratospheric winds change markedly through the year, so a controller evaluated in one month may not represent its behaviour in another. We evaluate the station-keeping baselines on each month of 2022 (32 launches per month) and the learned controller, trained on July 2021, on the training month, on July 2022 and on January 2022.
+
+\begin{table}[ht]
+\centering\small
+\caption{Station keeping by evaluation month: time within 50\,km (\%), 32 launches each. The learned controller was trained on July 2021. The last row gives the range over the twelve months of 2022.}
+\label{tab:seasons}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Evaluation records & Drift & Planner & Planner, true wind & QR-DQN \\
+\midrule
+July 2021 (training month) & 6.1 & 25.1 & 41.2 & 25.4 \\
+July 2022 & 3.0 & 5.6 & 10.8 & 8.1 \\
+January 2022 & 7.7 & 25.4 & 41.3 & 27.6 \\
+2022, monthly range & 2.7--7.9 & 5.6--30.9 & 10.8--52.3 & -- \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The month changes performance more than the choice of controller (Table~\ref{tab:seasons}). The planner holds the station 30.9\% of the time in February 2022 but 5.6\% in July, and even with the true wind it reaches only 10.8\% in July. The learned station-keeping controller transfers across both a year and a season, remaining slightly ahead of the planner in each of the three months it was evaluated on. Learned controllers for longer navigation tasks transfer less well: a PPO policy trained on July 2021 recovers 98\% of the planner's improvement over drift when reaching a distant target in July 2022, but only 51\% in January 2022 (Appendix~\ref{app:navigation}). Pooling the reference evaluation over twelve months therefore guards against conclusions that hold only in one season, and per-month results show where a controller's training conditions stop representing its test conditions.
+
+\subsection{How much do balloon physics matter to a planner?}
+\label{sec:physics}
+BalloonGym's planners predict trajectories with the simplified balloon, while the powered superpressure model imposes pressure limits, actuator rates and a solar-charged battery. Flying the same planners with the detailed balloon measures the cost of this model mismatch. Table~\ref{tab:physics} compares July 2022 performance under the two balloon models; the learned navigation policy was trained with the simplified balloon only.
+
+\begin{table}[ht]
+\centering\small
+\caption{Change in performance when the simplified balloon is replaced by the powered superpressure balloon, July 2022 records, 32 launches (learned: five policies). Station keeping: time within 50\,km; reach: share of balloons arriving within 200\,km of the target; waypoints: share of waypoints visited; maximum distance: final distance from launch.}
+\label{tab:physics}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Task & Planner & Planner, true wind & Learned (PPO) \\
+\midrule
+Station keeping & $-12\%$ & $-19\%$ & -- \\
+Reach & $-20\%$ & $-21\%$ & $-2\%$ \\
+Maximum distance & $-10\%$ & $-12\%$ & $-11\%$ \\
+Waypoints & $-3\%$ & $-16\%$ & $-7\%$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The detailed balloon costs the planners between 3\% and 21\% of their performance, with the largest losses when the planner is most confident about the wind (Table~\ref{tab:physics}). The learned policy, which never saw the detailed balloon during training, loses far less than the planner when reaching a target and about as much on the other two tasks. The detailed model also exposes quantities absent from the simplified one, such as the energy drawn by the pump and the battery's state of charge, which BalloonGym reports for every flight with the detailed balloon and can include in the objective as an energy cost or a minimum state of charge.
+
 \section{Discussion}
 \subsection{Research Opportunities}
 BalloonGym provides a setting in which multiple reinforcement learning challenges arise from the physical structure of a common application domain.
@@ -331,4 +423,50 @@ By combining flexible simulation with standardized evaluation, BalloonGym provid
 \small
 \bibliographystyle{rlj}
 \bibliography{references}
+
+\appendix
+\section{Additional navigation tasks}
+\label{app:navigation}
+Besides the three reference missions, BalloonGym ships three point-to-point navigation tasks used in Sections~\ref{sec:seasons} and~\ref{sec:physics}. Each balloon chooses a climb rate every three hours for 50 decisions (6.25 days), launching between 20\textdegree N and 50\textdegree N. \emph{Reach} asks a balloon to arrive within 200\,km of a goal 2,000\,km downwind, and soon; \emph{maximum distance} asks it to travel as far from its launch as possible; \emph{waypoints} asks it to visit three points in a downwind chain 2,000\,km long. Each task's cost is the objective's distance summed over the decisions, and the per-step reward is the negative of that step's cost, so an episode's return equals the evaluation score. The same tasks accept fleets with shared or private measurements.
+
+We report the normalized score $(J - J_\text{drift}) / (J_\text{planner} - J_\text{drift})$, which is 0 for a drifting balloon and 1 for the reference planner. The planner replans every decision over a 20-decision horizon using the forecast corrected by the balloon's measurements. We also evaluate a short-horizon planner (3 hours), a fixed plan computed once on the forecast and flown without replanning, the planner without measurement correction, the planner given the true wind, and a hindsight planner given the true wind over the whole remaining flight.
+
+\begin{table}[ht]
+\centering\small
+\caption{Navigation tasks, one balloon, July 2022 records (32 launches; PPO: five training runs). Normalized score: 0 is drift, 1 is the reference planner.}
+\label{tab:navigation}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+Task & 3 h planner & Fixed plan & No correction & True wind & Hindsight & PPO & PPO, tuned \\
+\midrule
+Reach & $-0.29$ & 0.60 & 1.04 & 1.31 & 1.32 & 0.74 & 0.98 \\
+Maximum distance & 0.08 & 0.88 & 0.97 & 1.12 & 1.23 & 0.72 & 0.78 \\
+Waypoints & $-0.21$ & 0.42 & 0.95 & 1.11 & 1.15 & 0.60 & 0.90 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The ordering is consistent on every task (Table~\ref{tab:navigation}): replanning beats a fixed plan, the true wind beats the forecast, and a 3-hour horizon is too short to make progress toward a goal days away. Correcting the forecast with the balloon's own measurements adds little to the planner on these tasks.
+
+\textbf{PPO tuning.} The learned navigation baseline was tuned by random search over 40 configurations (learning rate, network width, parallel environments, iterations, epochs, minibatches, entropy coefficient, discount, clipping, initial action noise and number of training launches), each trained on July 2021 and selected on August 2021; no 2022 records were used. One configuration ranked first on maximum distance and waypoints and third on reach, and we use it for all three tasks: learning rate $3\times10^{-4}$, 64 hidden units, 128 parallel environments, 4,000 iterations, 4 epochs, 4 minibatches, entropy coefficient 0.01, discount 0.99, clipping 0.1, initial log standard deviation $-0.5$ and 2,048 training launches. Tuning reduced validation cost by 24\% on reach and 30\% on waypoints and left maximum distance unchanged.
+
+\begin{table}[ht]
+\centering\small
+\caption{Tuned PPO trained on July 2021, normalized score by evaluation records.}
+\label{tab:navigation-seasons}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Task & July 2021 (training) & July 2022 & January 2022 \\
+\midrule
+Reach & 0.81 & 0.98 & 0.51 \\
+Maximum distance & 1.00 & 0.78 & 0.80 \\
+Waypoints & 0.89 & 0.90 & 0.01 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Within a season the tuned policy approaches the planner; in the opposite season it recovers about half of the planner's improvement on reach and none on waypoints (Table~\ref{tab:navigation-seasons}). In January 2022 the planner itself visits only slightly more waypoints than a drifting balloon (89.6\% against 83.3\%), so normalized scores there have a small denominator and should be read alongside the raw values.
+
+The released evaluation grid covers every reference controller on these tasks and on station keeping across each month of 2022, fleets of one to eight balloons with each combination of shared or private measurements and joint or independent planning, both balloon models, two forecast-error levels and decision intervals of 30, 60 and 180 minutes: 41,024 flights in total.
 \end{document}

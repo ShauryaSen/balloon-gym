@@ -15,7 +15,8 @@ import numpy as np
 
 from balloongym.sim.wind import WindField, is_global, load_record, wind_at
 
-__all__ = ["RANDOM", "Wind", "WindField", "from_arrays", "load", "persistence", "random_field", "save", "synthetic", "wind_at"]
+__all__ = ["RANDOM", "Wind", "WindField", "check_forecast", "from_arrays", "load", "persistence", "random_field", "save", "synthetic", "wind_at",
+           "with_forecast"]
 
 
 class Wind(NamedTuple):
@@ -60,21 +61,58 @@ def from_arrays(arrays) -> Wind:
     `load` reads the file: every axis made ascending, the seam column added to a global field, and the record's own
     forecast if it carries forecast_u and forecast_v, else persistence. What a generator's adapter returns."""
 
-    def field(prefix: str) -> WindField:
-        uv = np.stack([np.asarray(arrays[f"{prefix}u"]), np.asarray(arrays[f"{prefix}v"])], axis=-1)
-        axes = [np.asarray(arrays[k]) for k in ("hours", "altitude_km", "latitude", "longitude")]
-        for i, coordinate in enumerate(axes):
-            if coordinate[0] > coordinate[-1]:
-                axes[i] = coordinate[::-1]
-                uv = np.flip(uv, axis=i)
-        hours, altitude_km, lat, lon = axes
-        if is_global(lon):
-            lon = np.append(lon, lon[0] + 360.0)
-            uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
-        return WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (hours, altitude_km, lat, lon, uv)))
+    truth = _field(arrays, "")
+    return Wind(truth, _field(arrays, "forecast_") if "forecast_u" in arrays else persistence(truth))
 
-    truth = field("")
-    return Wind(truth, field("forecast_") if "forecast_u" in arrays else persistence(truth))
+
+def _field(arrays, prefix: str) -> WindField:
+    """One field of a record's arrays, read as `load` reads it"""
+    uv = np.stack([np.asarray(arrays[f"{prefix}u"]), np.asarray(arrays[f"{prefix}v"])], axis=-1)
+    axes = [np.asarray(arrays[k]) for k in ("hours", "altitude_km", "latitude", "longitude")]
+    for i, coordinate in enumerate(axes):
+        if coordinate[0] > coordinate[-1]:
+            axes[i] = coordinate[::-1]
+            uv = np.flip(uv, axis=i)
+    hours, altitude_km, lat, lon = axes
+    if is_global(lon):
+        lon = np.append(lon, lon[0] + 360.0)
+        uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
+    return WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (hours, altitude_km, lat, lon, uv)))
+
+
+def with_forecast(wind: Wind, forecast) -> Wind:
+    """`wind` with the forecast every controller sees replaced, the physical wind untouched. `forecast` is a
+    WindField; a record's arrays (u, v, hours, altitude_km, latitude, longitude, on its own grid in time and space);
+    "truth", a perfect forecast (a diagnostic, not a baseline); or a lag in hours, persistence at that age.
+    The forecast must have the truth's altitude levels (the observation has one entry per level) and cover the
+    truth's hours, latitudes and longitudes."""
+    truth = wind.truth
+    if isinstance(forecast, str):
+        if forecast != "truth":
+            raise ValueError(f"a named forecast is 'truth', not {forecast!r}")
+        return Wind(truth, truth)
+    if isinstance(forecast, (int, float)):
+        if not (np.isfinite(forecast) and forecast >= 0):
+            raise ValueError("a persistence lag is a non-negative number of hours")
+        return Wind(truth, persistence(truth, float(forecast)))
+    field = forecast if isinstance(forecast, WindField) else _field(forecast, "")
+    check_forecast(truth, field)
+    return Wind(truth, field)
+
+
+def check_forecast(truth: WindField, forecast: WindField) -> None:
+    """Raise if `forecast` cannot stand in for the truth's forecast: other altitude levels, or a span of hours,
+    latitudes or (for a regional truth) longitudes that does not cover the truth's"""
+    t, f = (tuple(np.asarray(a, float) for a in (x.hours, x.altitude_km, x.lat, x.lon)) for x in (truth, forecast))
+    if t[1].shape != f[1].shape or not np.allclose(t[1], f[1], atol=1e-3):
+        raise ValueError("the forecast must have the truth's altitude levels")
+    if np.asarray(forecast.uv).shape != (len(f[0]), len(f[1]), len(f[2]), len(f[3]), 2):
+        raise ValueError("the forecast's u, v do not match its axes")
+    for name, i in (("hours", 0), ("latitudes", 2)):
+        if f[i][0] > t[i][0] + 1e-3 or f[i][-1] < t[i][-1] - 1e-3:
+            raise ValueError(f"the forecast's {name} {f[i][0]:g} to {f[i][-1]:g} do not cover the truth's {t[i][0]:g} to {t[i][-1]:g}")
+    if not is_global(f[3]) and (is_global(t[3]) or f[3][0] > t[3][0] + 1e-3 or f[3][-1] < t[3][-1] - 1e-3):
+        raise ValueError("the forecast's longitudes do not cover the truth's")
 
 
 def synthetic(

@@ -3,6 +3,7 @@ steer), the scores, and the environment a policy flies in JAX.
 
     launch     draw(seed): a region centre between 10S and 10N, a ring of N balloons 250 km from it, sites and their
                open windows, a start hour (records.start_hours, as station keeping). Every controller flies the same.
+               PilotConfig can fix any of these instead (centre, formation, launch, launch_hours, sites, windows).
     drift      every balloon holds its launch altitude.
     steer      every hour, each balloon in turn takes the target altitude whose predicted 12 h track (in the
                uncorrected 24 h persistence forecast) adds most to the score, given the others' choices.
@@ -14,11 +15,16 @@ The environment (make_env), in JAX:
     decision   every decide_minutes (60), each balloon picks a climb rate. It holds that rate for the block. The
                balloons fly the block in 3 min Euler steps of the true wind (the simulator's step and clip).
     reward     the block's exact increment of the headline score, so an episode's return equals the headline.
-    sensing    after each block, every balloon reads truth minus forecast where it is. The fleet shares one ring
-               buffer of the latest `memory` readings.
-    belief     the persistence forecast corrected by the fleet's readings under the measured kernel at a fixed
-               forecast-error scale (FORECAST_SIGMA_MS), as station keeping's. Each balloon gets the posterior
-               mean and sd at every level of its column.
+    sensing    after each block (or every measure_minutes along the flown track), every balloon reads truth minus
+               forecast where it is. The fleet keeps one ring buffer of the latest `memory` readings, each with
+               the balloon that took it.
+    belief     the forecast (Mission.forecast) corrected by the readings the balloon may use (Mission.sharing:
+               the fleet's, after latency_hours for the others'; its own; none) under the measured kernel at a
+               fixed forecast-error scale (FORECAST_SIGMA_MS), as station keeping's. Each balloon gets the
+               posterior mean and sd at every level of its column.
+    vehicle    the kinematic balloon, or BLE's (PilotConfig.physics="ble"): the climb rate flown by physics'
+               tracker every step, physics.FEATURES appended to each row, energy in the metrics, and the opt-in
+               energy_weight, soc_floor and start_soc.
     observation, one row per balloon: altitude, time left, the vector to the region's centre and its length,
                the vectors to the other balloons, the belief column (mean / 20 m/s, sd / sigma), the latest
                reading's residual / 10 m/s, then per task:
@@ -40,7 +46,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from balloongym import mission_scores as scores
-from balloongym import physics, records
+from balloongym import launches, physics, records
 from balloongym import wind as winds
 from balloongym.env import MEASURED_KERNEL
 from balloongym.sim import rl, station_env
@@ -54,6 +60,7 @@ from balloongym.wind import Wind
 TASKS = ("area", "targets")
 CONTROLLERS = ("drift", "steer")
 HEADLINE = {"area": "coverage", "targets": "visit_fraction"}
+FORMATIONS = ("ring", "colocated", "explicit")
 
 
 @dataclass(frozen=True)
@@ -85,6 +92,68 @@ class PilotConfig:
     proximity_km: float = 200.0  # tie-break only: how fast closeness stops mattering
     proximity_weight: float = 0.01  # tie-break only; 0 turns it off
 
+    # explicit launches (balloongym.launches). Unset, each is drawn from the seed as above; set, it replaces only
+    # its own part, and the rest are drawn as they would be by default
+    centre: tuple[float, float] | None = None  # the region's centre (lat, lon); None draws it in lat_min..lat_max
+    formation: str = "ring"  # "ring" (spread_km about launch_centre), "colocated" (all on launch_centre), "explicit" (launch)
+    launch_centre: tuple[float, float] | None = None  # ring or colocated: the point launched about; None is the region's centre
+    launch: tuple[tuple[float, float, float], ...] = ()  # formation "explicit": (lat, lon, altitude_km) per balloon
+    launch_hours: float | None = None  # the start, on the record's hour axis; None draws it (records.start_hours)
+    launch_utc: str = ""  # or the start in UTC (ISO 8601), with record_utc
+    record_utc: str = ""  # the record's hour 0 in UTC (launches.hour_zero); a Wind carries no time origin
+    sites: tuple[tuple[float, float], ...] = ()  # explicit sites (lat, lon), n_sites of them; () draws them in the region
+    windows: tuple = ()  # explicit (open, close) hours after launch: ((o, c), ...) for every site, or one such per site
+
+    def __post_init__(self):
+        for name in ("centre", "launch_centre", "launch", "sites", "windows"):
+            object.__setattr__(self, name, launches.as_tuple(getattr(self, name)))  # lists in, hashable tuples kept
+
+    def site_windows(self) -> np.ndarray | None:
+        """The explicit windows as (n_sites, windows, 2) hours after launch; None if drawn"""
+        if not self.windows:
+            return None
+        if not all(isinstance(w, tuple) and w for w in self.windows):
+            raise ValueError("windows is ((open, close), ...) for every site, or one such per site")
+        per_site = isinstance(self.windows[0][0], tuple)
+        rows = self.windows if per_site else (self.windows,) * self.n_sites
+        if per_site and len(rows) != self.n_sites:
+            raise ValueError(f"windows gives {len(rows)} sites' windows for n_sites={self.n_sites}")
+        if len({len(r) for r in rows}) != 1 or not rows[0]:
+            raise ValueError("every site needs the same number of windows, at least one (the slots form one array)")
+        if any(len(w) != 2 for r in rows for w in r):
+            raise ValueError("a window is (open, close) hours after launch")
+        out = np.array(rows, float)
+        if not (np.isfinite(out).all() and (out[..., 0] >= 0).all() and (out[..., 0] < out[..., 1]).all()
+                and (out[..., 1] <= self.episode_hours).all()):
+            raise ValueError(f"every window needs 0 <= open < close <= episode_hours ({self.episode_hours:g})")
+        return out
+
+    def check_launch(self) -> None:
+        """Reject explicit launch settings that are malformed or ambiguous (the wind's own checks are draw's)"""
+        if self.formation not in FORMATIONS:
+            raise ValueError(f"formation is one of {FORMATIONS}, not {self.formation!r}")
+        if self.centre is not None:
+            launches.check_pair(self.centre, "centre")
+        if self.formation == "explicit":
+            if self.launch_centre is not None:
+                raise ValueError("launch_centre places a ring or a colocated fleet; formation 'explicit' places each balloon by launch")
+            if len(self.launch) != self.n_balloons:
+                raise ValueError(f"launch gives {len(self.launch)} balloons for n_balloons={self.n_balloons}")
+            for i, point in enumerate(self.launch):
+                launches.check_triple(point, f"launch[{i}]")
+        else:
+            if self.launch:
+                raise ValueError(f"launch positions are read only with formation='explicit', not {self.formation!r}")
+            if self.launch_centre is not None:
+                launches.check_pair(self.launch_centre, "launch_centre")
+        launches.check_time(self.launch_hours, self.launch_utc, self.record_utc)
+        if self.sites:
+            if len(self.sites) != self.n_sites:
+                raise ValueError(f"sites gives {len(self.sites)} sites for n_sites={self.n_sites}")
+            for i, point in enumerate(self.sites):
+                launches.check_pair(point, f"sites[{i}]")
+        self.site_windows()
+
     def check(self) -> None:
         def whole(a, b):
             return b > 0 and a / b >= 1 - 1e-6 and abs(a / b - round(a / b)) < 1e-6
@@ -97,6 +166,7 @@ class PilotConfig:
             raise ValueError("physics is kinematic or ble")
         if self.n_balloons < 1 or self.n_sites < 1 or self.n_altitudes < 2:
             raise ValueError("need at least 1 balloon, 1 site and 2 candidate altitudes")
+        self.check_launch()
 
 
 class Launch(NamedTuple):
@@ -111,36 +181,63 @@ class Launch(NamedTuple):
 
 
 def draw(seed: int, cfg: PilotConfig, wind: Wind) -> Launch:
-    """Launch seed's mission in `wind`: region centre, the balloons' ring and altitudes, sites, windows, start hour"""
+    """Launch seed's mission in `wind`: region centre, the balloons' ring and altitudes, sites, windows, start hour.
+    Each part cfg fixes (centre, formation and launch, launch_hours or launch_utc, sites, windows) replaces the drawn
+    one after it is checked against the record; the seed still draws every other part exactly as by default"""
+    cfg.check_launch()
     field = wind.truth
     hours, lat, lon = (np.asarray(a, float) for a in (field.hours, field.lat, field.lon))
     need = records.HISTORY_HOURS + cfg.episode_hours + records.MARGIN_HOURS
     if hours[-1] - hours[0] < need:
         raise ValueError(f"the record spans {hours[-1] - hours[0]:.0f} h; need {need:.0f} h so the forecast has history")
     reach = np.degrees(cfg.region_radius_km / scores.EARTH_RADIUS_KM)
-    if cfg.lat_min - reach < lat[0] or cfg.lat_max + reach > lat[-1]:
+    if cfg.centre is None and (cfg.lat_min - reach < lat[0] or cfg.lat_max + reach > lat[-1]):
         raise ValueError(f"the record's latitudes {lat[0]:g} to {lat[-1]:g} do not hold the region")
 
     rng = np.random.default_rng([int(seed), 0x4D15])
-    lat0 = float(rng.uniform(cfg.lat_min, cfg.lat_max))
-    if is_global(lon):
-        lon0 = float(rng.uniform(0.0, 360.0))
+    if cfg.centre is not None:
+        rng.uniform(), rng.uniform()  # the two draws the centre replaces, so the rest of the seed's draw is unchanged
+        lat0, lon0 = launches.region(*cfg.centre, cfg.region_radius_km, field, "centre")
     else:
-        margin = reach / np.cos(np.radians(abs(lat0) + reach))
-        if lon[-1] - lon[0] < 2 * margin:
-            raise ValueError("the record's longitudes do not hold the region")
-        lon0 = float(rng.uniform(lon[0] + margin, lon[-1] - margin))
+        lat0 = float(rng.uniform(cfg.lat_min, cfg.lat_max))
+        if is_global(lon):
+            lon0 = float(rng.uniform(0.0, 360.0))
+        else:
+            margin = reach / np.cos(np.radians(abs(lat0) + reach))
+            if lon[-1] - lon[0] < 2 * margin:
+                raise ValueError("the record's longitudes do not hold the region")
+            lon0 = float(rng.uniform(lon[0] + margin, lon[-1] - margin))
     n = cfg.n_balloons
     bearing = rng.uniform(0, 2 * np.pi) + 2 * np.pi * np.arange(n) / n
-    blat, blon = scores.offset(lat0, lon0, cfg.spread_km * np.sin(bearing), cfg.spread_km * np.cos(bearing))
     alt = rng.uniform(float(field.altitude_km[0]), float(field.altitude_km[-1]), n)
-    t0 = records.start_hours(seed, cfg.episode_hours, hours)
+    if cfg.formation == "explicit":
+        points = [launches.check_triple(p, f"launch[{i}]") for i, p in enumerate(cfg.launch)]
+        blat, blon = (np.array(x) for x in zip(*[launches.place(la, lo, field, f"launch[{i}]") for i, (la, lo, _) in enumerate(points)]))
+        alt = np.array([launches.check_altitude(al, field, f"launch[{i}]") for i, (_, _, al) in enumerate(points)])
+    else:
+        about = (lat0, lon0) if cfg.launch_centre is None else launches.place(*cfg.launch_centre, field, "launch_centre")
+        if cfg.formation == "ring":
+            blat, blon = scores.offset(*about, cfg.spread_km * np.sin(bearing), cfg.spread_km * np.cos(bearing))
+        else:  # colocated
+            blat, blon = np.full(n, about[0]), np.full(n, about[1])
+        if cfg.centre is not None or cfg.launch_centre is not None or cfg.formation != "ring":
+            for i in range(n):
+                launches.place(blat[i], blon[i], field, f"balloon {i}'s launch")
+    explicit = launches.start_hours(cfg.launch_hours, cfg.launch_utc, cfg.record_utc)
+    if explicit is None:
+        t0 = records.start_hours(seed, cfg.episode_hours, hours)
+    else:
+        t0 = launches.check_start(explicit, cfg.episode_hours, hours, "launch_utc" if cfg.launch_utc else "launch_hours")
     start = State(*(jnp.asarray(a, jnp.float32) for a in (blat, blon, alt, np.full(n, t0))))
 
     r = cfg.region_radius_km * np.sqrt(rng.uniform(size=cfg.n_sites))  # uniform in area
     a = rng.uniform(0, 2 * np.pi, cfg.n_sites)
     site_lat, site_lon = scores.offset(lat0, lon0, r * np.sin(a), r * np.cos(a))
-    windows = scores.draw_windows(rng, cfg.n_sites, cfg.episode_hours, cfg.period_hours, cfg.open_hours)
+    if cfg.sites:
+        site_lat, site_lon = (np.array(x) for x in zip(*[launches.place(*p, field, f"sites[{i}]") for i, p in enumerate(cfg.sites)]))
+    windows = cfg.site_windows()
+    if windows is None:
+        windows = scores.draw_windows(rng, cfg.n_sites, cfg.episode_hours, cfg.period_hours, cfg.open_hours)
     return Launch(lat0, lon0, start, site_lat, site_lon, windows)
 
 
@@ -170,19 +267,31 @@ def _fly(truth, balloons: State, targets: jax.Array, *, n: int, step_hours: floa
     return jax.lax.scan(move, balloons, None, length=n)
 
 
-@functools.partial(jax.jit, static_argnames=("n", "step_hours", "day_of_year", "hold"))
-def _fly_ble(truth, balloons: State, ph, targets: jax.Array, *, n: int, step_hours: float, day_of_year: float, hold: bool):
-    """As _fly with BLE's balloon: up, stay or down toward the target; `hold` commands stay throughout"""
-    act = jax.vmap(lambda one, p, a: physics.act(truth, one, p, a, step_hours, day_of_year))
+@functools.partial(jax.jit, static_argnames=("n", "step_hours", "day_of_year", "hold", "soc_floor"))
+def _fly_ble(truth, balloons: State, ph, targets: jax.Array, *, n: int, step_hours: float, day_of_year: float, hold: bool,
+             soc_floor: float = 0.0):
+    """As _fly with BLE's balloon: up, stay or down toward the target; `hold` commands stay throughout. Returns the
+    balloons, their physics and the Wh each pump drew, then per step lat, lon, status, battery (Wh) and power pause"""
+    act = jax.vmap(lambda one, p, a: physics.act_metered(truth, one, p, a, step_hours, day_of_year, soc_floor))
 
     def move(carry, _):
-        b, p = carry
+        b, p, wh = carry
         gap = targets - b.altitude_km
         action = jnp.where(gap > 0.05, physics.UP, jnp.where(gap < -0.05, physics.DOWN, physics.STAY))
-        b, p = act(b, p, jnp.full_like(action, physics.STAY) if hold else action)
-        return (b, p), (b.lat, b.lon, p.status)
+        b, p, used = act(b, p, jnp.full_like(action, physics.STAY) if hold else action)
+        return (b, p, wh + used), (b.lat, b.lon, p.status, p.battery_wh, p.paused)
 
-    return jax.lax.scan(move, (balloons, ph), None, length=n)
+    return jax.lax.scan(move, (balloons, ph, jnp.zeros_like(ph.battery_wh)), None, length=n)
+
+
+def energy(start_wh, end_wh, pump_wh, battery_wh, status, paused, step_hours: float) -> dict:
+    """A BLE flight's energy: Wh drawn by the pumps and net battery change (per balloon, averaged over the fleet), the
+    lowest charge any balloon reached (fraction of capacity, sampled each step), the balloons whose control ended,
+    and the balloon-hours flown failed and with the power layer holding the pump off. Per-step arrays are (steps, N)"""
+    status = np.asarray(status)
+    return {"pump_wh": float(np.mean(pump_wh)), "battery_change_wh": float(np.mean(np.asarray(end_wh) - np.asarray(start_wh))),
+            "min_soc": float(min(np.min(start_wh), np.min(battery_wh)) / physics.BATTERY_WH), "failed": int((status[-1] != physics.OK).sum()),
+            "failed_hours": float((status != physics.OK).sum() * step_hours), "paused_hours": float(np.asarray(paused).sum() * step_hours)}
 
 
 def steer(task: str, cfg: PilotConfig, field, launch: Launch, balloons: State, now: float, seen: np.ndarray | None, cells) -> np.ndarray:
@@ -231,33 +340,42 @@ def steer(task: str, cfg: PilotConfig, field, launch: Launch, balloons: State, n
     return targets[np.arange(N), choice]
 
 
-def fly(task: str, controller: str, cfg: PilotConfig, wind: Wind, launch: Launch) -> dict:
+def fly(task: str, controller: str, cfg: PilotConfig, wind: Wind, launch: Launch, *, forecast: WindField | None = None,
+        soc_floor: float = 0.0, start_soc: float | None = None) -> dict:
     """One episode. Returns lat, lon (steps, balloons), their hours after launch, the targets at each decision
-    and, with BLE's balloon, how many balloons failed"""
+    and, with BLE's balloon, how many balloons failed and the flight's `energy`. Steer plans in `forecast` (default
+    wind.earlier); the balloons fly the truth. soc_floor and start_soc as Mission's (BLE only)"""
     cfg.check()
     ble = cfg.physics == "ble"
+    if not ble and (soc_floor > 0 or start_soc is not None):
+        raise ValueError("soc_floor and start_soc need physics='ble'")
     balloons, ph = physics.start_fleet(launch.start, cfg.day_of_year) if ble else (launch.start, None)
+    if ble and start_soc is not None:
+        ph = ph._replace(battery_wh=jnp.full_like(ph.battery_wh, start_soc * physics.BATTERY_WH))
+    start_wh = None if ph is None else np.asarray(ph.battery_wh, float)
+    field = wind.earlier if forecast is None else forecast
     per_block = round(cfg.decide_minutes / cfg.step_minutes)
     step_hours = cfg.step_minutes / 60.0
     cap = cfg.climb_km_per_3h * step_hours / 3.0
     cells = scores.region_cells(launch.lat0, launch.lon0, cfg.region_radius_km, cfg.cell_km) if task == "area" else None
     seen = np.zeros(launch.windows.shape[:2], bool) if task == "targets" else None
-    lats, lons, all_targets, hours = [], [], [], []
-    failed = np.zeros(cfg.n_balloons, bool)
+    lats, lons, all_targets, hours, power = [], [], [], [], []
+    pump_wh = np.zeros(cfg.n_balloons)
 
     for block in range(round(cfg.episode_hours * 60.0 / cfg.decide_minutes)):
         now = block * per_block * step_hours
         if controller == "steer":
-            targets = steer(task, cfg, wind.earlier, launch, balloons, now, seen, cells)
+            targets = steer(task, cfg, field, launch, balloons, now, seen, cells)
         elif controller == "drift":
             targets = np.asarray(launch.start.altitude_km, float)  # never asks to move
         else:
             raise ValueError(f"controller is one of {CONTROLLERS}")
         goal = jnp.asarray(targets, jnp.float32)
         if ble:
-            (balloons, ph), (lat, lon, status) = _fly_ble(wind.truth, balloons, ph, goal, n=per_block, step_hours=step_hours,
-                                                          day_of_year=cfg.day_of_year, hold=controller == "drift")
-            failed |= (np.asarray(status) != physics.OK).any(axis=0)
+            (balloons, ph, used), (lat, lon, *state) = _fly_ble(wind.truth, balloons, ph, goal, n=per_block, step_hours=step_hours,
+                                                                day_of_year=cfg.day_of_year, hold=controller == "drift", soc_floor=soc_floor)
+            pump_wh += np.asarray(used, float)
+            power.append([np.asarray(x) for x in state])
         else:
             balloons, (lat, lon) = _fly(wind.truth, balloons, goal, n=per_block, step_hours=step_hours, cap=cap)
         lat, lon = np.asarray(lat), np.asarray(lon)
@@ -268,8 +386,11 @@ def fly(task: str, controller: str, cfg: PilotConfig, wind: Wind, launch: Launch
         lons.append(lon)
         hours.append(t)
         all_targets.append(targets)
-    return {"lat": np.concatenate(lats), "lon": np.concatenate(lons), "hours": np.concatenate(hours),
-            "targets": np.stack(all_targets), "failed": int(failed.sum())}
+    out = {"lat": np.concatenate(lats), "lon": np.concatenate(lons), "hours": np.concatenate(hours), "targets": np.stack(all_targets), "failed": 0}
+    if ble:
+        status, battery, paused = (np.concatenate(x) for x in zip(*power))
+        out.update(energy(start_wh, np.asarray(ph.battery_wh, float), pump_wh, battery, status, paused, step_hours))
+    return out
 
 
 def score(task: str, cfg: PilotConfig, launch: Launch, flight: dict) -> dict:
@@ -283,10 +404,13 @@ def score(task: str, cfg: PilotConfig, launch: Launch, flight: dict) -> dict:
 
 
 METRICS = {"area": ("coverage", "ever_covered", "overlap"), "targets": ("visit_fraction", "visits", "sites_seen")}
+ENERGY = ("pump_wh", "battery_change_wh", "min_soc", "failed_hours", "paused_hours")  # with BLE's balloon, besides "failed"
 SIGMA_MS = FORECAST_SIGMA_MS
 MEMORY = 48  # shared readings: 12 h of hourly readings from four balloons
 ACTIONS = ("rate", "target")
 FEATURES = ("base", "drift")
+SHARING = ("fleet", "own", "none")
+FORECASTS = ("given", "truth")
 DRIFT_HOURS = (6.0, 12.0)  # "drift" features: forecast positions this far ahead, in half-hour Euler steps
 
 
@@ -307,18 +431,44 @@ class Mission:
     action: str = "rate"  # "rate": climb rate cap * tanh(u); "target": a target altitude across the band, approached at cap
     features: str = "base"  # "drift" adds, per level, where the forecast carries the balloon in 6 h and 12 h at that level
 
+    # information: what each balloon's controller may use
+    sharing: str = "fleet"  # readings that correct a balloon's forecast: "fleet" (every balloon's), "own", "none" (forecast only)
+    latency_hours: float = 0.0  # sharing="fleet": another balloon's reading is usable this long after it was taken
+    measure_minutes: float | None = None  # a reading by every balloon each this many minutes of flight; None: one per decision
+    forecast: str = "given"  # the forecast controllers see: "given" (wind.earlier; see wind.with_forecast), "truth" (diagnostic)
+
+    # energy, physics="ble" only
+    energy_weight: float = 0.0  # reward minus this per Wh the fleet's pumps draw (headline-score units per Wh)
+    soc_floor: float = 0.0  # no pumping while a balloon's battery is below this fraction of its capacity
+    start_soc: float | None = None  # the battery at launch, a fraction of capacity; None: BLE's 95%
+
     def check(self) -> Mission:
         if self.task not in TASKS:
             raise ValueError(f"task is one of {TASKS}, not {self.task!r}")
         self.cfg.check()
-        if self.cfg.physics != "kinematic":
-            raise ValueError("the fleet tasks' environment flies the kinematic balloon")
         if not (np.isfinite(self.sigma_ms) and self.sigma_ms > 0):
             raise ValueError("sigma_ms must be positive and finite")
         if self.action not in ACTIONS or self.features not in FEATURES:
             raise ValueError(f"action is one of {ACTIONS}, features one of {FEATURES}")
         if self.memory < self.cfg.n_balloons:
             raise ValueError("the reading buffer must hold at least one reading per balloon")
+        if self.sharing not in SHARING or self.forecast not in FORECASTS:
+            raise ValueError(f"sharing is one of {SHARING}, forecast one of {FORECASTS}")
+        if not (np.isfinite(self.latency_hours) and self.latency_hours >= 0):
+            raise ValueError("latency_hours must be non-negative and finite")
+        if self.latency_hours > 0 and self.sharing != "fleet":
+            raise ValueError("latency_hours delays other balloons' readings: it needs sharing='fleet'")
+        if self.measure_minutes is not None:
+            q = self.measure_minutes / self.cfg.step_minutes
+            if not (np.isfinite(q) and q >= 1 - 1e-6 and abs(q - round(q)) < 1e-6):
+                raise ValueError("measure_minutes must be a whole number of flight steps (step_minutes)")
+        ble = self.cfg.physics == "ble"
+        if not (np.isfinite(self.energy_weight) and self.energy_weight >= 0 and 0 <= self.soc_floor < 1):
+            raise ValueError("energy_weight must be non-negative and finite, soc_floor in [0, 1)")
+        if self.start_soc is not None and not 0 < self.start_soc <= 1:
+            raise ValueError("start_soc is a fraction of the battery's capacity, in (0, 1]")
+        if not ble and (self.energy_weight > 0 or self.soc_floor > 0 or self.start_soc is not None):
+            raise ValueError("energy_weight, soc_floor and start_soc need physics='ble': the kinematic balloon has no battery")
         return self
 
     @property
@@ -349,6 +499,16 @@ class Mission:
     @property
     def footprint_km(self) -> float:
         return self.cfg.area_footprint_km if self.task == "area" else self.cfg.target_footprint_km
+
+    @property
+    def ble(self) -> bool:
+        return self.cfg.physics == "ble"
+
+
+def seen_forecast(mission: Mission, wind: Wind) -> WindField:
+    """The forecast `mission`'s controllers see in `wind`: wind.earlier, or the truth with forecast="truth" (a
+    diagnostic of what the forecast costs, not a baseline). The balloons always fly wind.truth"""
+    return wind.truth if mission.forecast == "truth" else wind.earlier
 
 
 # --- launches ---------------------------------------------------------------------------------------------------
@@ -402,6 +562,12 @@ class FleetState(NamedTuple):
     overlap: jax.Array  # area: cell-samples under two or more
     ever: jax.Array  # area: (C,) cells covered at some sample
     seen: jax.Array  # targets: (S, W) slots observed
+    source: jax.Array  # (M,) the balloon that took each reading
+    ph: object  # physics="ble": each balloon's physics.Physics (N,); else None
+    pump_wh: jax.Array  # (N,) Wh each balloon's pump has drawn
+    low_soc: jax.Array  # the lowest battery charge any balloon has had, a fraction of capacity (1 without a battery)
+    failed_hours: jax.Array  # balloon-hours flown with control ended (burst, zero pressure, flat battery)
+    paused_hours: jax.Array  # balloon-hours with the power layer holding the pump off
 
 
 def _unit(lat, lon) -> jax.Array:
@@ -433,6 +599,7 @@ def make_env(mission: Mission) -> Env:
     cfg, n = m.cfg, m.cfg.n_balloons
     belief = station_env.EnvConfig(BalloonConfig(), measured_kernel(), sigma=m.sigma_ms, memory=m.memory)
     region = cfg.region_radius_km
+    day = cfg.day_of_year
 
     def sense(truth: WindField, forecast: WindField, s: FleetState) -> FleetState:
         b = s.balloons
@@ -441,7 +608,36 @@ def make_env(mission: Mission) -> Env:
         slots = (s.count + jnp.arange(n)) % m.memory
         put = lambda buffer, value: buffer.at[slots].set(value)
         return s._replace(lat=put(s.lat, b.lat), lon=put(s.lon, b.lon), altitude_km=put(s.altitude_km, b.altitude_km),
-                          hours=put(s.hours, b.hours), residual=put(s.residual, residual), count=s.count + n, last=residual)
+                          hours=put(s.hours, b.hours), residual=put(s.residual, residual), count=s.count + n, last=residual,
+                          source=put(s.source, jnp.arange(n)))
+
+    def sense_along(truth: WindField, forecast: WindField, s: FleetState, track: State, first: jax.Array) -> FleetState:
+        """measure_minutes: every balloon reads at each step of `track` (per_block, N) that falls on the cadence;
+        `first` is the flight steps flown before the track"""
+        every = round(m.measure_minutes / cfg.step_minutes)
+
+        def one(s, x):
+            b, j = x
+            read = sense(truth, forecast, s._replace(balloons=b))._replace(balloons=s.balloons)
+            return jax.tree.map(lambda new, old: jnp.where(j % every == 0, new, old), read, s), None
+
+        return jax.lax.scan(one, s, (track, first + jnp.arange(1, m.per_block + 1)))[0]
+
+    def permitted(s: FleetState, i, now) -> tuple[tuple, jax.Array]:
+        """The reading buffer as balloon i may use it at hour `now`: its permitted readings moved to the front, in
+        order, and how many there are (station_env._column takes the first `count` as the real ones)"""
+        buffers = (s.lat, s.lon, s.altitude_km, s.hours, s.residual)
+        if m.sharing == "fleet" and m.latency_hours == 0:
+            return buffers, s.count
+        filled = jnp.arange(m.memory) < jnp.minimum(s.count, m.memory)
+        if m.sharing == "none":
+            allowed = jnp.zeros(m.memory, bool)
+        else:
+            allowed = filled & (s.source == i)
+            if m.sharing == "fleet":
+                allowed = allowed | (filled & (s.hours <= now - m.latency_hours + 1e-3))
+        order = jnp.argsort(~allowed, stable=True)
+        return tuple(a[order] for a in buffers), allowed.sum()
 
     def drift(forecast: WindField, b: State) -> jax.Array:
         """(N, L, len(DRIFT_HOURS), 2) km (east, north) from each balloon to where the forecast wind carries it if it
@@ -465,8 +661,9 @@ def make_env(mission: Mission) -> Env:
 
         def column(i):
             one = State(*(f[i] for f in b))
-            e = station_env.EnvState(one, jnp.float32(0), jnp.float32(0), s.move, jnp.array(station_env.STAY), s.lat, s.lon,
-                                     s.altitude_km, s.hours, s.residual, s.count)
+            (lat, lon, altitude_km, hours, residual), count = permitted(s, i, one.hours)
+            e = station_env.EnvState(one, jnp.float32(0), jnp.float32(0), s.move, jnp.array(station_env.STAY), lat, lon,
+                                     altitude_km, hours, residual, count)
             return station_env._column(belief, forecast, e)
 
         mean, sd = jax.vmap(column)(jnp.arange(n))  # (N, L, 2), (N, L)
@@ -476,8 +673,9 @@ def make_env(mission: Mission) -> Env:
         pair = jax.vmap(lambda la, lo: rl._offset(la, lo, b.lat, b.lon))(b.lat, b.lon) / region  # (N, N, 2) i to j
         rotate = (jnp.arange(n)[:, None] + jnp.arange(1, n)[None]) % n  # balloon i sees i+1, ..., i+N-1
         others = jnp.take_along_axis(pair, rotate[:, :, None], axis=1).reshape(n, 2 * (n - 1))
+        last = jnp.zeros_like(s.last) if m.sharing == "none" else s.last
         parts = [altitude[:, None], left[:, None], centre, jnp.linalg.norm(centre, axis=1, keepdims=True), others,
-                 mean.reshape(n, -1) / 20.0, sd, s.last / 10.0]
+                 mean.reshape(n, -1) / 20.0, sd, last / 10.0]
         if m.features == "drift":
             parts.append(drift(forecast, b).reshape(n, -1) / region)
         if m.task == "area":
@@ -497,13 +695,22 @@ def make_env(mission: Mission) -> Env:
             sites = jnp.concatenate([to_site, jnp.linalg.norm(to_site, axis=2, keepdims=True),
                                      jnp.broadcast_to(status[None], (n, *status.shape))], axis=2)
             parts.append(sites.reshape(n, -1))
+        if m.ble:
+            parts.append(physics.features(s.ph, b, day))
         return jnp.concatenate(parts, axis=1).astype(jnp.float32)
 
     def reset(truth: WindField, forecast: WindField, launch: Launches):
         z = jnp.zeros(m.memory, jnp.float32)
         c, (sites, windows) = launch.cell_lat.shape[0], launch.windows.shape[:2]
-        s = FleetState(launch.start, z, z, z, z, jnp.zeros((m.memory, 2), jnp.float32), jnp.array(0), jnp.zeros((n, 2), jnp.float32),
-                       jnp.array(0), jnp.array(0), jnp.array(0), jnp.zeros(c, bool), jnp.zeros((sites, windows), bool))
+        balloons, ph, low = launch.start, None, jnp.float32(1.0)
+        if m.ble:
+            balloons, ph = physics.start_fleet(launch.start, day)
+            if m.start_soc is not None:
+                ph = ph._replace(battery_wh=jnp.full_like(ph.battery_wh, m.start_soc * physics.BATTERY_WH))
+            low = jnp.min(ph.battery_wh) / physics.BATTERY_WH
+        s = FleetState(balloons, z, z, z, z, jnp.zeros((m.memory, 2), jnp.float32), jnp.array(0), jnp.zeros((n, 2), jnp.float32),
+                       jnp.array(0), jnp.array(0), jnp.array(0), jnp.zeros(c, bool), jnp.zeros((sites, windows), bool),
+                       jnp.full(m.memory, -1), ph, jnp.zeros(n, jnp.float32), low, jnp.float32(0), jnp.float32(0))
         s = sense(truth, forecast, s)
         return observe(forecast, launch, s), s
 
@@ -512,9 +719,28 @@ def make_env(mission: Mission) -> Env:
 
         def move(b, _):
             b = jax.vmap(lambda one, k: clip(truth, step(truth, one, k, m.step_hours)))(b, climb)
-            return b, (b.lat, b.lon)
+            return b, b
 
         return jax.lax.scan(move, balloons, None, length=m.per_block)
+
+    def fly_ble(truth: WindField, balloons: State, ph, rate: jax.Array):
+        """The block with BLE's balloon: each 3 min step, the tracker (physics.climb) heads for where the kinematic
+        balloon would be at the step's end (the block's start altitude plus rate times the time flown, held inside
+        the record's levels), with steer's 50 m dead band, so a balloon asked to hold floats without pumping until
+        it strays; returns the balloons, their physics, each pump's Wh and per step the State, status, battery and
+        power pause"""
+        levels = truth.altitude_km
+        start = balloons.altitude_km
+        go = jax.vmap(lambda b, p, c: physics.climb_metered(truth, b, p, c, m.step_hours, day, m.soc_floor, physics.DEADBAND_KM[1]))
+
+        def move(carry, k):
+            b, p, wh = carry
+            target = jnp.clip(start + rate * m.step_hours * k, levels[0], levels[-1])
+            b, p, used = go(b, p, target - b.altitude_km)
+            return (b, p, wh + used), (b, p.status, p.battery_wh, p.paused)
+
+        (b, p, wh), track = jax.lax.scan(move, (balloons, ph, jnp.zeros(n, jnp.float32)), jnp.arange(1, m.per_block + 1))
+        return b, p, wh, track
 
     def account(launch: Launches, s: FleetState, lat, lon, t):
         if m.task == "area":
@@ -529,22 +755,40 @@ def make_env(mission: Mission) -> Env:
         return s._replace(seen=s.seen | hits), new.sum() / s.seen.size
 
     def advance(truth: WindField, forecast: WindField, launch: Launches, s: FleetState, rate: jax.Array):
-        balloons, (lat, lon) = fly(truth, s.balloons, jnp.clip(rate, -m.rate_cap, m.rate_cap))
+        rate = jnp.clip(rate, -m.rate_cap, m.rate_cap)
+        if m.ble:
+            balloons, ph, wh, (track, status, battery, paused) = fly_ble(truth, s.balloons, s.ph, rate)
+            s = s._replace(ph=ph, pump_wh=s.pump_wh + wh, low_soc=jnp.minimum(s.low_soc, battery.min() / physics.BATTERY_WH),
+                           failed_hours=s.failed_hours + (status != physics.OK).sum() * m.step_hours,
+                           paused_hours=s.paused_hours + paused.sum() * m.step_hours)
+        else:
+            balloons, track = fly(truth, s.balloons, rate)
+        lat, lon = track.lat, track.lon
         t = m.decide_hours * s.move + m.step_hours * jnp.arange(1, m.per_block + 1)
         s, reward = account(launch, s, lat, lon, t)
-        s = sense(truth, forecast, s._replace(balloons=balloons, move=s.move + 1))
+        if m.ble and m.energy_weight > 0:
+            reward = reward - m.energy_weight * wh.sum()
+        first = s.move * m.per_block
+        s = s._replace(balloons=balloons, move=s.move + 1)
+        s = sense(truth, forecast, s) if m.measure_minutes is None else sense_along(truth, forecast, s, track, first)
         return observe(forecast, launch, s), s, reward, (lat, lon)
 
     def metrics(launch: Launches, s: FleetState) -> dict:
         if m.task == "area":
             total = m.samples * launch.cell_lat.shape[0]
-            return {"coverage": s.covered / total, "ever_covered": s.ever.mean(), "overlap": s.overlap / total}
-        return {"visit_fraction": s.seen.mean(), "visits": s.seen.sum(), "sites_seen": s.seen.any(1).mean()}
+            out = {"coverage": s.covered / total, "ever_covered": s.ever.mean(), "overlap": s.overlap / total}
+        else:
+            out = {"visit_fraction": s.seen.mean(), "visits": s.seen.sum(), "sites_seen": s.seen.any(1).mean()}
+        if m.ble:
+            start_wh = physics.START_SOC * physics.BATTERY_WH if m.start_soc is None else m.start_soc * physics.BATTERY_WH
+            out.update(pump_wh=s.pump_wh.mean(), battery_change_wh=(s.ph.battery_wh - start_wh).mean(), min_soc=s.low_soc,
+                       failed=(s.ph.status != physics.OK).sum(), failed_hours=s.failed_hours, paused_hours=s.paused_hours)
+        return out
 
     def obs_size(levels: int) -> int:
         extra = 2 if m.task == "area" else 6 * cfg.n_sites
         drifts = 2 * len(DRIFT_HOURS) * levels if m.features == "drift" else 0
-        return 5 + 2 * (n - 1) + 3 * levels + 2 + extra + drifts
+        return 5 + 2 * (n - 1) + 3 * levels + 2 + extra + drifts + (physics.FEATURES if m.ble else 0)
 
     return Env(reset, advance, metrics, obs_size)
 
@@ -597,16 +841,25 @@ def policy_rates(policy):
 
 def flights(mission: Mission, wind: Wind, controller, seeds, params=None) -> tuple[list[Launch], list[dict]]:
     """(each seed's Launch, its flight {lat, lon (samples, balloons), hours after launch}) flown in the true wind by
-    "drift", "steer", "ppo" (a fleet PPO policy, params=) or a policy function (policy_rates)"""
+    "drift", "steer", "ppo" (a fleet PPO policy, params=) or a policy function (policy_rates). Every controller sees
+    seen_forecast(mission, wind). With BLE's balloon each flight also carries `energy`'s metrics"""
+    mission.check()
     launches, drawn = draw_launches(mission, wind, seeds)
+    forecast = seen_forecast(mission, wind)
     if controller in CONTROLLERS:
-        return drawn, [fly(mission.task, controller, mission.cfg, wind, d) for d in drawn]
+        return drawn, [fly(mission.task, controller, mission.cfg, wind, d, forecast=forecast, soc_floor=mission.soc_floor,
+                           start_soc=mission.start_soc) for d in drawn]
     if controller != "ppo" and not callable(controller):
         raise ValueError(f"no controller {controller!r} on {mission.task}: one of {(*CONTROLLERS, 'ppo')} or a policy function")
     flight = make_evaluate(mission) if controller == "ppo" else make_evaluate(mission, policy_rates(controller))
-    _, lat, lon = flight(params, wind.truth, wind.earlier, launches)
+    values, lat, lon = flight(params, wind.truth, forecast, launches)
     hours = mission.step_hours * np.arange(1, mission.samples + 1)
-    return drawn, [{"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours} for i in range(len(drawn))]
+    out = [{"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours} for i in range(len(drawn))]
+    if mission.ble:
+        for i, flown in enumerate(out):
+            flown.update({k: float(values[k][i]) for k in ENERGY})
+            flown["failed"] = int(values["failed"][i])
+    return drawn, out
 
 
 def save_params(path: Path, params: dict) -> None:

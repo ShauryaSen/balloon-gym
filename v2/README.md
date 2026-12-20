@@ -49,6 +49,14 @@ Station keeping is in BLE's form (Pasetsky et al.'s control setup; BLE's observa
 tasks' launches, controllers and environment are `balloongym.missions`; their settings are
 `missions.PilotConfig` (`bg.task("area_coverage", n_balloons=2)`).
 
+**Explicit launches.** By default every launch is drawn from its seed. Any part can be fixed instead, and the rest
+is still drawn as by default. Station keeping (`make_task`): `station=(lat, lon)`, `launch=(lat, lon, altitude_km)`
+(one per balloon for a fleet), and the start as `launch_hours` on the record's hour axis or `launch_utc` with
+`record_utc`, the record's hour 0 (`balloongym.launches.hour_zero` gives it for a month or a record that stores its
+`start_time`). The fleet tasks' settings (`centre`, `formation`, `launch`, `sites`, `windows`, ...) are in
+[MISSIONS.md](MISSIONS.md). Each setting is checked against the wind: inside the record, within the altitude band,
+24 h of history before the start and the episode plus 12 h after it. Longitudes are read modulo 360.
+
 **The forecast and the belief.** The forecast is persistence: the true wind 24 h earlier. Every so often each
 balloon reads the true wind where it is. The belief is the forecast corrected by the latest readings through a
 Gaussian process with a kernel measured on real forecast error. The correction's scale is fixed at
@@ -71,6 +79,42 @@ Each window is one record file, `era5_tropics_<YYYY-MM>_l18_6h.npz`: 1°, 30S to
 (14.3 to 20.2 km), 6-hourly. `scripts/transfer_records.py` builds them from ERA5 (the records are not bundled);
 `evaluate_split(..., records=folder)` reads them from `folder`.
 
+## Getting the weather records on a clean machine
+
+There are two kinds of record, built by different scripts. Neither is bundled, and no public download is set up
+yet (`records.HUB` is empty).
+
+**The split records** (`test2022`, `valid2021`: what `evaluate_split` and the paper's scores fly). `scripts/transfer_records.py`
+cuts them from a HEALPix ERA5 cache (nside 64, one `<YYYY-MM>.band.npy` and `<YYYY-MM>.times.npy` per month, as
+cBottle's ERA5 is stored). It needs `numpy` and `healpy`. It writes `era5_val/` and `era5_test_coarse/` with a
+`manifest.json` each, and checks every file before it writes the manifest:
+
+```bash
+pip install healpy
+python scripts/transfer_records.py --bands /path/to/era5_healpix_cache --out records      # era5_train, era5_val, era5_test_coarse
+python scripts/transfer_records.py --bands /path/to/era5_healpix_cache --out records --split era5_test_coarse
+```
+
+On a machine without that cache, the split records cannot be rebuilt from this repository yet: no script builds
+the 1°, 6-hourly windows from a public ERA5 source. Copy them from a machine that has them. Every scored run's
+provenance (below) stores each record's sha256, so two machines can check that they fly the same bytes.
+
+**Monthly records** (the Gymnasium `wind="train"`, `"test"`, `"season"`, any `"YYYY-MM"`, and the earlier pipeline).
+`scripts/make_record.py` downloads ERA5 anonymously from Google's public ARCO store and writes two records per month
+into `$BALLOONGYM_RECORDS` (else `~/balloon-records`): `era5_tropics_<YYYY-MM>_l18_1h.npz` (station keeping: 2°,
+30S to 30N, 18 levels, hourly) and `era5_global_<YYYY-MM>_l6_3h.npz` (2°, 80S to 80N, 6 levels, 3-hourly). It
+needs internet and takes a bit over an hour a month. It resumes from `<records>/parts/<month>/`.
+
+```bash
+pip install -e ".[records]"                       # xarray, zarr, gcsfs
+python scripts/make_record.py --month 2021-07     # or a range 2020-06:2020-08, a comma list, a split, or all
+python scripts/make_record.py --check             # lists every record the splits need; exit 1 if any is missing
+```
+
+With the hub extra (`pip install -e ".[hub]"`) and `$BALLOONGYM_HUB` set to a Hugging Face dataset that holds them,
+a missing monthly record is downloaded on first use (`records.fetch`). Split records are never downloaded:
+`splits.record_path` only reads `records=`.
+
 ## Your controller
 
 A controller is a function of one observation that JAX can trace (`jax.numpy`, no Python `if` on values). The
@@ -86,7 +130,7 @@ the uncorrected forecast) on the fleet tasks, `"mpc"` on station keeping. Traine
 `params=` and `qr_config=SETUP_C` (`balloongym.train`) on station keeping, `"ppo"` with `params=` on the fleet tasks.
 
 A controller that keeps its own state, or Python code that JAX can't trace, flies the Gymnasium environment
-(below) for station keeping: `env.reset(options={"launch": seed})` flies any benchmark launch.
+(below): `env.reset(options={"launch": seed})` flies any benchmark launch.
 
 ## Your wind
 
@@ -111,6 +155,37 @@ balloons), `hours` after launch). Write `score(launch, flight) -> float`. `examp
 region" in 15 lines. A task that needs its own observation or reward for learning adds a branch to
 `missions.make_env`'s `observe` and `account`, as area coverage and targeted observation do.
 
+## Configurations and provenance
+
+Every mission has one configuration object, its settings in five categories: **mission** (objective, duration,
+scoring geometry, sites and windows), **balloon and fleet** (dynamics, limits, count, formation), **environment**
+(launch place and time, weather source), **information** (forecast, sensing, what the belief keeps and shares) and
+**controller** (decision interval, memory, action form). Evaluation (split, seeds, metric) applies across them.
+
+```python
+ref = bg.reference("area_coverage")             # the reference configuration, version config.REFERENCE_VERSION
+two = bg.config("area_coverage", n_balloons=2)  # a custom copy; or ref.replace(balloon={"n_balloons": 2})
+two.label                                       # "custom" (ref.label is "reference")
+two.diff(ref)                                   # {"balloon.n_balloons": (2, 4)}
+two.build()                                     # the Mission bg.task("area_coverage", n_balloons=2) gives
+two.resolve()                                   # every setting, plain values; two.save("two.json"), bg.Config.load("two.json")
+out = bg.evaluate_config(two, "steer", records="records/era5_test_coarse", out="steer.json")
+```
+
+The reference configurations are the paper's: station keeping with one balloon starting on station, 48 h, a
+decision every 3 min, scored by TWR50; area coverage with four balloons on a 250 km ring, a 500 km region and
+100 km footprints, 48 h, hourly decisions; targeted observation with the same fleet, 8 sites each open 6 h in
+every 12 h, seen within 50 km. All are scored on the 384 `test2022` launches (the 128 `valid2021` launches are also
+reference). Any changed condition labels a configuration custom, including a subset of launches, another metric,
+another decision interval or weather that is not the split's records. Settings of a reference controller alone (the
+steering rule's horizon, the reference MPC's planning) show in `diff` but leave the label alone.
+
+A run's provenance is its resolved configuration and label, each record's sha256, the seeds, every launch's
+coordinates and start (record hour and UTC), the controller's name, version and params hash, and every per-launch
+score. `bg.evaluate_config` returns it. `bg.evaluate` and `bg.evaluate_split` write it when given `out=` (and
+`controller_version=`). Their return values are unchanged. `bg.Config.load` reads the configuration back from a
+provenance file to replay the run.
+
 ## Training
 
 ```python
@@ -127,15 +202,30 @@ from balloongym.train import SETUP_C, FLEET_RL, train_transfer, train_fleet
 
 ```python
 import gymnasium as gym
-env = gym.make("BalloonGym/StationKeeping-v0", wind="synthetic")
+env = gym.make("BalloonGym/StationKeeping-v0", wind="synthetic")   # or AreaCoverage-v0, TargetedObservation-v0
 obs, info = env.reset(seed=0)
-obs, reward, terminated, truncated, info = env.step(env.action_space.sample())   # info["score"]: TWR50 so far
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())   # info["score"]: the score so far
 obs, info = env.reset(options={"launch": 7})      # launch seed 7, flown exactly as bg.evaluate flies it
 ```
 
-`gym.make_vec(..., vectorization_mode="vector_entry_point")` steps a batch in one JAX call. `balloongym.env`
-(`StationEnv`, `FleetEnv`) and `missions.make_env` are the same environments as pure JAX functions, for `jit` and
-`vmap`. `gym_env.py`'s docstring lists the keyword arguments.
+| environment | observation (18 levels) | action | one step | training reward | evaluation score | end | memory at reset |
+|---|---|---|---|---|---|---|---|
+| `StationKeeping-v0` | (112,) float32, dimensionless features scaled to about [-1, 1] (`bg.station_features`); (115,) with `physics="ble"` | `Discrete(3)`: 0 up, 1 stay, 2 down, at 1.1 km per 3 h | 3 min | BLE's shaped reward: 1 within 50 km, else 0.4 · 2^(-(d - 50 km) / 100 km) | TWR50, the fraction of steps ending within 50 km (`info["score"]`) | truncated after 960 steps (48 h); with `physics="ble"`, terminated if the balloon fails | the belief's 48 readings (one every 18 min) are cleared |
+| `AreaCoverage-v0` | (4, 69) float32, one row per balloon (`missions.make_env`); offsets per 500 km, winds per 20 m/s | `Box(-1, 1, (4,))`: each balloon's climb as a fraction of 1.1 km per 3 h | 60 min (twenty 3 min flight steps) | the hour's increment of coverage | coverage, the time-mean share of the region covered; the return equals it | truncated after 48 steps | the fleet's shared buffer of 48 readings is cleared |
+| `TargetedObservation-v0` | (4, 115) float32, as area coverage plus 6 features per site | as area coverage | 60 min | the hour's increment of visit_fraction | visit_fraction, the share of (site, open window) slots seen; the return equals it | truncated after 48 steps | as area coverage |
+| `StationKeepingFleet-v0` | (4, 114) | `MultiDiscrete([3] * 4)` | 3 min | BLE's reward for the balloon nearest the station | the fraction of steps with some balloon within 50 km | truncated after 960 steps | one shared buffer, 48 readings per balloon |
+| `Reach-v0`, `MaxDistance-v0`, `Waypoints-v0` (on hold; `Fleet-v0` of four) | (47,), or (4, 47) | `Box(-1, 1, (n,))` of the climb cap per move, or `action="discrete"` | 3 h | minus the move's objective cost / 1,000 km | the task's cost in km (`info["cost_km"]`) | truncated after 50 moves; terminated when the objective is met | the GP belief's readings are cleared |
+
+The training reward is not always the evaluation score. Station keeping trains on BLE's shaped reward and is scored
+on TWR50. The fleet missions' reward is the score's own increment, so an episode's return is the headline. In every
+environment `reset()` starts a fresh belief, so a controller's memory is one episode long. A policy that keeps
+state across steps resets it with the episode. The fleet missions' environments take any setting of their
+configuration (`gym.make("BalloonGym/AreaCoverage-v0", n_balloons=2)`, or `config=` a saved one), and `wind=`
+"synthetic" (default), a record path, a `Wind`, or a month. `mission_env.py`'s docstring lists the rest.
+
+`gym.make_vec(..., vectorization_mode="vector_entry_point")` steps a batch of station keeping or on-hold episodes in
+one JAX call. `balloongym.env` (`StationEnv`, `FleetEnv`) and `missions.make_env` are the same environments as pure
+JAX functions, for `jit` and `vmap`. `gym_env.py`'s docstring lists the keyword arguments.
 
 ## Also in the package
 
@@ -165,7 +255,9 @@ These predate the benchmark's three tasks and stay for the earlier experiments:
 
 ```
 balloongym/
-  __init__.py   task, evaluate, evaluate_split, summary, the wind functions
+  __init__.py   task, config, reference, evaluate, evaluate_split, evaluate_config, summary, the wind functions
+  config.py     one configuration per mission in five categories: reference, replace, build, save/load, diff, label
+  provenance.py what every scored run records: configuration, label, record hashes, seeds, launches, controller
   tasks.py      station keeping (and the on-hold tasks) as the simulator's settings; FORECAST_SIGMA_MS
   missions.py   area coverage and targeted observation: launches, drift, steer, scores, JAX environment
   splits.py     the test and validation launches
@@ -173,7 +265,8 @@ balloongym/
   train.py      QR-DQN (SETUP_C, train_transfer) and fleet PPO (train_fleet)
   wind.py       records, from_arrays, save, persistence, the synthetic field
   env.py        station keeping as pure JAX (StationEnv) and the on-hold tasks (FleetEnv)
-  gym_env.py    the Gymnasium wrapper
+  gym_env.py    the Gymnasium wrapper (station keeping, on-hold tasks)
+  mission_env.py  the Gymnasium wrapper of the fleet missions (AreaCoverage-v0, TargetedObservation-v0)
   sim/          the simulator, copied unchanged from balloon_sim
 examples/       quickstart, my_wind, my_task
 scripts/        the paper's experiment runners (transfer_*.py)

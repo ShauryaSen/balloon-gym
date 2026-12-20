@@ -21,7 +21,7 @@ import numpy as np
 import optax
 
 from balloongym.env import TRAIN_SEED_OFFSET, StationEnv, draw_missions, missions_for
-from balloongym.missions import HEADLINE, Mission, make_env, make_evaluate, rate, take
+from balloongym.missions import HEADLINE, Mission, make_env, make_evaluate, rate, seen_forecast, take
 from balloongym.sim import qrdqn, rl, station_env
 from balloongym.sim.config import RLConfig
 from balloongym.sim.qrdqn import QRConfig
@@ -285,7 +285,7 @@ def train_fleet(mission: Mission, training, validation, config: RLConfig, *, see
         wind, pool = training[index]
         picks = jnp.asarray(rng.integers(pool.lat0.shape[0], size=config.envs))
         key, k_collect, k_update = jax.random.split(key, 3)
-        steps, scored = collect(params, k_collect, wind.truth, wind.earlier, take(pool, picks))
+        steps, scored = collect(params, k_collect, wind.truth, seen_forecast(mission, wind), take(pool, picks))
         returns = jnp.cumsum((steps.reward * discount[:, None])[::-1], axis=0)[::-1] / discount[:, None]
         now = float(jnp.std(returns)) + 1e-8
         spread = now if spread is None else 0.99 * spread + 0.01 * now
@@ -295,7 +295,7 @@ def train_fleet(mission: Mission, training, validation, config: RLConfig, *, see
         if not np.isfinite([row[f"train_{headline}"], row["log_std"]]).all():
             raise FloatingPointError("nonfinite training score or policy spread")
         if iteration % eval_every == 0 or iteration == iterations:
-            values = np.concatenate([np.asarray(evaluate(params, w.truth, w.earlier, launches)[0][headline]) for w, launches in validation])
+            values = np.concatenate([np.asarray(evaluate(params, w.truth, seen_forecast(mission, w), launches)[0][headline]) for w, launches in validation])
             if not np.all((values >= 0) & (values <= 1)):
                 raise FloatingPointError("invalid validation scores")
             row[f"validation_{headline}"] = float(values.mean(dtype=np.float64))

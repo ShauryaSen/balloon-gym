@@ -42,9 +42,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from balloongym import physics, records
+from balloongym import launches, physics, records
 from balloongym.cooperation import add_each, stacked_readings
-from balloongym.sim import rl, station_env
+from balloongym.sim import fleet, rl, station_env
 from balloongym.sim.belief import MeasuredKernel, Readings, read
 from balloongym.sim.cells import keys
 from balloongym.sim.config import TaskConfig
@@ -63,15 +63,46 @@ REWARD_KM = 1000.0
 
 
 def launch_config(task: Task, truth: WindField, seed: int) -> TaskConfig:
-    """The simulator's task settings for launch `seed`: the task's own, starting at the launch's time"""
+    """The simulator's task settings for launch `seed`: the task's own, starting at the launch's time (the task's
+    explicit launch_hours or launch_utc if it sets one)"""
+    explicit = launches.start_hours(task.launch_hours, task.launch_utc, task.record_utc)
+    if explicit is not None:
+        t0 = launches.check_start(explicit, task.episode_hours, np.asarray(truth.hours), "launch_utc" if task.launch_utc else "launch_hours")
+        return dataclasses.replace(task.task, start_hours=t0)
     if task.starts == "zero":
         return task.task
     return dataclasses.replace(task.task, start_hours=records.start_hours(int(seed), task.episode_hours, np.asarray(truth.hours)))
 
 
+def place_mission(task: Task, truth: WindField, mission: Mission) -> Mission:
+    """A drawn station-keeping mission with the task's explicit station and launch put in, each checked against
+    the record. A station alone puts the balloons on it (a fleet on the TaskConfig ring about it, at the drawn
+    altitude); a launch alone puts the station on balloon 0"""
+    if task.station is None and not task.launch:
+        return mission
+    n, like = task.n_balloons, mission.starts.lat.dtype
+    starts = mission.starts
+    if task.launch:
+        lat, lon = zip(*[launches.place(la, lo, truth, f"launch[{i}]") for i, (la, lo, _) in enumerate(task.launch)])
+        alt = [launches.check_altitude(al, truth, f"launch[{i}]") for i, (_, _, al) in enumerate(task.launch)]
+        starts = starts._replace(lat=jnp.asarray(lat, like), lon=jnp.asarray(lon, like), altitude_km=jnp.asarray(alt, like))
+    if task.station is not None:
+        slat, slon = launches.place(*task.station, truth, "station")
+        if not task.launch:
+            lat, lon = fleet._ring(jnp.asarray(slat, like), jnp.asarray(slon, like), n, task.task.spread_km)
+            starts = starts._replace(lat=jnp.asarray(lat, like), lon=jnp.asarray(lon, like) % 360.0)
+    else:
+        slat, slon = float(starts.lat[0]), float(starts.lon[0])
+    for i in range(n):
+        launches.place(float(starts.lat[i]), float(starts.lon[i]), truth, f"balloon {i}'s launch")
+    point = lambda x: jnp.full(mission.targets_lat.shape, x, mission.targets_lat.dtype)
+    return Mission(starts, point(slat), point(slon))
+
+
 def draw_mission_for(task: Task, truth: WindField, seed: int) -> Mission:
-    """Launch `seed`'s mission, drawn as the sweeps draw it from the seed's key, at the launch's start time"""
-    return draw_mission(launch_config(task, truth, seed), keys(int(seed))[0], truth)[0]
+    """Launch `seed`'s mission, drawn as the sweeps draw it from the seed's key, at the launch's start time, with
+    the task's explicit station and launch put in (place_mission)"""
+    return place_mission(task, truth, draw_mission(launch_config(task, truth, seed), keys(int(seed))[0], truth)[0])
 
 
 def draw_missions(task: Task, truth: WindField, seeds) -> Mission:
@@ -436,6 +467,10 @@ class StationFleetEnv:
 def missions_for(task: Task, wind: Wind, seeds):
     """The launches for these seeds in the form the task's environment takes, each at its own start time"""
     if task.name == "station_keeping" and task.n_balloons == 1:
+        if task.placed:  # draw_mission_for's launch, in station_missions' form
+            drawn = [draw_mission_for(task, wind.truth, s) for s in seeds]
+            return StationMissions(State(*(jnp.stack([getattr(m.starts, f)[0] for m in drawn]) for f in State._fields)),
+                                   jnp.stack([m.targets_lat[0] for m in drawn]), jnp.stack([m.targets_lon[0] for m in drawn]))
         if task.starts == "zero":
             return station_missions(task.task, wind.truth, seeds)
         drawn = [station_missions(launch_config(task, wind.truth, s), wind.truth, [s]) for s in seeds]

@@ -408,6 +408,56 @@ def climb(truth: WindField, b: State, ph: Physics, climb_km: jax.Array, step_hou
     return b, ph
 
 
+# --- energy ---------------------------------------------------------------------------------------------------------
+
+
+def pump_watts(ph: Physics, action: jax.Array) -> jax.Array:
+    """The compressor's draw in a substep that starts at `ph` with `action` (substep's acs_w): its power at the
+    pressure ratio while pumping a balloon still under control, else 0"""
+    ratio = (ph.pressure + jnp.maximum(ph.superpressure, 0.0)) / ph.pressure
+    return jnp.where((action == DOWN) & (ph.status == OK), jnp.interp(ratio, *_PR_POWER), 0.0)
+
+
+def _floor(ph: Physics, action: jax.Array, soc_floor: float) -> jax.Array:
+    """DOWN held to STAY while the battery is below soc_floor of its capacity (no pumping); 0 leaves the action"""
+    return jnp.where((action == DOWN) & (ph.battery_wh < soc_floor * BATTERY_WH), STAY, action) if soc_floor > 0 else action
+
+
+def act_metered(truth: WindField, b: State, ph: Physics, action: jax.Array, step_hours: float, day_of_year: float,
+                soc_floor: float = 0.0) -> tuple[State, Physics, jax.Array]:
+    """`act`, also returning the Wh the compressor drew over the step. soc_floor > 0 commands STAY in place of DOWN
+    while the battery is below that fraction (a constraint the controller keeps, before the safety layers)"""
+    action, ph = safety(ph, _floor(ph, action, soc_floor), b.lat, b.lon, b.hours, day_of_year)
+    n = max(1, round(step_hours * 3600.0 / STRIDE_S))
+
+    def one(carry, _):
+        s, p, wh = carry
+        wh = wh + pump_watts(p, action) * STRIDE_S / 3600.0
+        return (*substep(truth, s, p, action, day_of_year), wh), None
+
+    (b, ph, wh), _ = jax.lax.scan(one, (b, ph, jnp.zeros_like(ph.battery_wh)), None, length=n)
+    return b, ph, wh
+
+
+def climb_metered(truth: WindField, b: State, ph: Physics, climb_km: jax.Array, step_hours: float, day_of_year: float,
+                  soc_floor: float = 0.0, band_km: float | None = None) -> tuple[State, Physics, jax.Array]:
+    """`climb`, also returning the Wh the compressor drew over the step; soc_floor as in act_metered, each substep.
+    band_km fixes the dead band (default climb's: half the climb, 5 to 50 m)"""
+    target = b.altitude_km + climb_km
+    band = jnp.clip(0.5 * jnp.abs(climb_km), *DEADBAND_KM) if band_km is None else band_km
+    n = max(1, round(step_hours * 3600.0 / STRIDE_S))
+
+    def one(carry, _):
+        s, p, wh = carry
+        want = jnp.where(s.altitude_km < target - band, UP, jnp.where(s.altitude_km > target + band, DOWN, STAY))
+        want, p = safety(p, _floor(p, want, soc_floor), s.lat, s.lon, s.hours, day_of_year)
+        wh = wh + pump_watts(p, want) * STRIDE_S / 3600.0
+        return (*substep(truth, s, p, want, day_of_year), wh), None
+
+    (b, ph, wh), _ = jax.lax.scan(one, (b, ph, jnp.zeros_like(ph.battery_wh)), None, length=n)
+    return b, ph, wh
+
+
 # --- flying a controller --------------------------------------------------------------------------------------------
 
 

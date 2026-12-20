@@ -24,6 +24,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
+from balloongym import launches
 from balloongym.sim import fidelity
 from balloongym.sim.config import BalloonConfig, BeliefConfig, PlannerConfig, TaskConfig
 
@@ -51,6 +52,17 @@ class Task:
     physics: str = "kinematic"  # the balloon: "kinematic" (the simulator's: climbs as asked, up to a cap) or "ble" (BLE's
     # superpressure balloon with valve, compressor, battery and sun: balloongym.physics)
     day_of_year: float = 181.0  # with physics="ble": the day of the year at the record's hour 0 (00 UTC), for the sun
+    # station keeping's explicit launch (balloongym.launches); unset, each part is drawn from the seed as above
+    station: tuple[float, float] | None = None  # (lat, lon); None is the launch's own point (balloon 0's)
+    launch: tuple[tuple[float, float, float], ...] = ()  # (lat, lon, altitude_km) per balloon; () draws it (on the station)
+    launch_hours: float | None = None  # the start on the record's hour axis; None is by `starts`
+    launch_utc: str = ""  # or the start in UTC (ISO 8601), with record_utc
+    record_utc: str = ""  # the record's hour 0 in UTC (launches.hour_zero); a Wind carries no time origin
+
+    @property
+    def placed(self) -> bool:
+        """Some part of the launch is fixed rather than drawn"""
+        return self.station is not None or bool(self.launch) or self.launch_hours is not None or bool(self.launch_utc)
 
     @property
     def episode_hours(self) -> float:
@@ -86,7 +98,8 @@ FLEET_HORIZON_HOURS = FLEET_HORIZON * 3.0  # 60 h
 
 def make_task(name: str, n_balloons: int = 1, sigma_ms: float | None = None, starts: str = "spread",
               step_minutes: float | None = None, sharing: str = "shared", planning: str = "joint", physics: str = "kinematic",
-              day_of_year: float = 181.0, **task_overrides) -> Task:
+              day_of_year: float = 181.0, station=None, launch=(), launch_hours: float | None = None, launch_utc: str = "",
+              record_utc: str = "", **task_overrides) -> Task:
     """A benchmark task. `sigma_ms` is the forecast error's size (default FORECAST_SIGMA_MS): the error drawn on the
     fleet tasks, and the scale of the belief's correction on station keeping.
     `starts` is "spread" (each launch at its own time in the record) or "zero" (all at the record's first hour,
@@ -102,7 +115,8 @@ def make_task(name: str, n_balloons: int = 1, sigma_ms: float | None = None, sta
         raise ValueError("sharing is 'shared' or 'own'; planning is 'joint' or 'own'")
     if physics not in ("kinematic", "ble"):
         raise ValueError("physics is 'kinematic' or 'ble'")
-    modes = {"sharing": sharing, "planning": planning, "physics": physics, "day_of_year": float(day_of_year)}
+    modes = {"sharing": sharing, "planning": planning, "physics": physics, "day_of_year": float(day_of_year),
+             **_placement(name, n_balloons, station, launch, launch_hours, launch_utc, record_utc)}
     if name not in TASKS:
         raise ValueError(f"task {name!r} is not one of {TASKS}")
     if starts not in ("spread", "zero"):
@@ -136,3 +150,25 @@ def make_task(name: str, n_balloons: int = 1, sigma_ms: float | None = None, sta
         task = dataclasses.replace(task, n_moves=moves)
     return Task(name, OBJECTIVE[name], dataclasses.replace(task, **task_overrides), balloon, planner, belief, starts,
                 **modes)
+
+
+def _placement(name: str, n_balloons: int, station, launch, launch_hours, launch_utc: str, record_utc: str) -> dict:
+    """make_task's explicit launch as Task fields, checked for form (the wind's own checks are env.place_mission's)"""
+    station, launch = launches.as_tuple(station), launches.as_tuple(launch)
+    if launch and not isinstance(launch[0], tuple):
+        launch = (launch,)  # one balloon's (lat, lon, altitude_km)
+    out = {"station": station, "launch": launch or (), "launch_hours": None if launch_hours is None else float(launch_hours),
+           "launch_utc": str(launch_utc), "record_utc": str(record_utc)}
+    if name != "station_keeping":
+        if station is not None or launch or launch_hours is not None or launch_utc or record_utc:
+            raise ValueError("station, launch, launch_hours, launch_utc and record_utc are station keeping's")
+        return out
+    if station is not None:
+        launches.check_pair(station, "station")
+    if launch:
+        if len(launch) != n_balloons:
+            raise ValueError(f"launch gives {len(launch)} balloons for n_balloons={n_balloons}")
+        for i, point in enumerate(launch):
+            launches.check_triple(point, f"launch[{i}]")
+    launches.check_time(out["launch_hours"], out["launch_utc"], out["record_utc"])
+    return out

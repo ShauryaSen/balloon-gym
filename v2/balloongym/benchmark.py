@@ -111,9 +111,21 @@ def _controller(task: Task, wind: Wind, name: str, mission, k_noise, params=None
 
 
 def evaluate(task: Task | missions.Mission, wind: Wind, controller, seeds=TEST_SEEDS, params=None, policy_spec=None, qr_config=None,
-             log=None) -> dict[str, np.ndarray]:
+             log=None, out=None, controller_version: str | None = None) -> dict[str, np.ndarray]:
     """Per-launch arrays from flying `controller` (a name or a policy function) on launches `seeds`: score (the task's
-    headline), value (higher is better), start_hours (when in the record each launch started), and per task more"""
+    headline), value (higher is better), start_hours (when in the record each launch started), and per task more.
+    With `out`, also writes the run's provenance there (balloongym.provenance), naming `controller_version`"""
+    res = _evaluate(task, wind, controller, seeds, params, policy_spec, qr_config, log)
+    if out is not None:
+        from balloongym import provenance
+
+        prov = provenance.make(task, controller, [provenance.piece(task, wind, seeds, res)], None, params, controller_version,
+                               policy_spec=policy_spec, qr_config=qr_config)
+        provenance.write(out, prov)
+    return res
+
+
+def _evaluate(task: Task | missions.Mission, wind: Wind, controller, seeds, params, policy_spec, qr_config, log) -> dict[str, np.ndarray]:
     if isinstance(task, missions.Mission):
         return _evaluate_mission(task, wind, controller, seeds, params)
     if callable(controller) or controller == "drift":
@@ -167,26 +179,30 @@ def fly_station(policy, config: station_env.EnvConfig, truth, forecast, m) -> ja
     return jax.jit(jax.vmap(one))(m.start, m.station_lat, m.station_lon)
 
 
-def fly_station_ble(policy, env: StationEnv, truth, forecast, m) -> tuple[jax.Array, jax.Array, jax.Array]:
+def fly_station_ble(policy, env: StationEnv, truth, forecast, m, energy: bool = False) -> tuple[jax.Array, ...]:
     """fly_station with BLE's balloon (balloongym.physics), StationEnv's step: (TWR50, failed, lowest battery Wh) per
-    launch. The policy sees the observation with physics.FEATURES appended. A balloon that fails flies on to the end of
-    the episode, drifting at its last height, so every launch is scored over the same steps"""
+    launch, and with energy=True also the Wh the pump drew and the battery's net change. The policy sees the
+    observation with physics.FEATURES appended. A balloon that fails flies on to the end of the episode, drifting at
+    its last height, so every launch is scored over the same steps"""
     config, day, hours = env.config, env.task.day_of_year, env.task.balloon.step_hours
 
     def one(start, slat, slon):
         ph = physics.start(start.altitude_km, start.lat, start.lon, start.hours, day)
         s = station_env.reset(config, start._replace(altitude_km=physics.height_at_pressure(ph.pressure) / 1000.0), slat, slon)
+        start_wh = ph.battery_wh
 
         def stepper(carry, _):
-            s, ph, obs, low = carry
+            s, ph, obs, low, wh = carry
             action = jnp.asarray(policy(obs)).reshape(())
-            b, ph = physics.act(truth, s.balloon, ph, action, hours, day)
+            b, ph, used = physics.act_metered(truth, s.balloon, ph, action, hours, day)
             s = _after_move(config, truth, forecast, s, b, action)
             inside = distance_km(s.balloon.lat, s.balloon.lon, slat, slon) < config.radius_km
-            return (s, ph, env._observe(forecast, s, ph), jnp.minimum(low, ph.battery_wh)), inside
+            return (s, ph, env._observe(forecast, s, ph), jnp.minimum(low, ph.battery_wh), wh + used), inside
 
-        (_, ph, _, low), inside = jax.lax.scan(stepper, (s, ph, env._observe(forecast, s, ph), ph.battery_wh), None, length=config.n_moves)
-        return jnp.mean(inside), ph.status != physics.OK, low
+        first = (s, ph, env._observe(forecast, s, ph), ph.battery_wh, jnp.zeros_like(ph.battery_wh))
+        (_, ph, _, low, wh), inside = jax.lax.scan(stepper, first, None, length=config.n_moves)
+        out = (jnp.mean(inside), ph.status != physics.OK, low)
+        return (*out, wh, ph.battery_wh - start_wh) if energy else out
 
     return jax.jit(jax.vmap(one))(m.start, m.station_lat, m.station_lon)
 
@@ -211,11 +227,11 @@ def _evaluate_policy_ble(task: Task, wind: Wind, policy, seeds) -> dict[str, np.
     m = missions_for(task, wind, seeds)
     began = time.perf_counter()
     n = env.config.n_moves
-    twr, failed, low = (np.asarray(x, float) for x in fly_station_ble(policy, env, wind.truth, wind.earlier, m))
+    twr, failed, low, pump, change = (np.asarray(x, float) for x in fly_station_ble(policy, env, wind.truth, wind.earlier, m, energy=True))
     twr = np.rint(twr * n) / n
     seconds = np.full(len(twr), (time.perf_counter() - began) / len(twr))
     return {"value": twr, "score": twr, "cost_km": np.full(len(twr), np.nan), "start_hours": np.asarray(m.start.hours), "seconds": seconds,
-            "failed": failed, "battery_min_wh": low}
+            "failed": failed, "battery_min_wh": low, "pump_wh": pump, "battery_change_wh": change}
 
 
 def _evaluate_qrdqn(task: Task, wind: Wind, params, seeds, c: qrdqn.QRConfig) -> dict[str, np.ndarray]:
@@ -233,23 +249,45 @@ def _evaluate_mission(m: missions.Mission, wind: Wind, controller, seeds, params
     rows = [missions.score(m.task, m.cfg, d, f) for d, f in zip(drawn, flown)]
     out = {k: np.array([r[k] for r in rows], float) for k in missions.METRICS[m.task]}
     out["score"] = out["value"] = out[missions.HEADLINE[m.task]]
+    if m.ble:
+        out.update({k: np.array([f[k] for f in flown], float) for k in (*missions.ENERGY, "failed")})
     out["start_hours"] = np.array([float(d.start.hours[0]) for d in drawn])
     out["seconds"] = np.full(len(drawn), (time.perf_counter() - began) / len(drawn))
     return out
 
 
-def evaluate_split(task: Task | missions.Mission, controller, split: str = "test2022", records=None, **kwargs) -> dict[str, np.ndarray]:
+def evaluate_split(task: Task | missions.Mission, controller, split: str = "test2022", records=None, out=None,
+                   controller_version: str | None = None, **kwargs) -> dict[str, np.ndarray]:
     """evaluate's per-launch arrays over every window of a benchmark split (splits.TEST: the paper's 384 launches of
-    2022), plus each launch's seed and its window's start; `records` is the folder holding the split's records"""
+    2022), plus each launch's seed and its window's start; `records` is the folder holding the split's records.
+    With `out`, also writes the run's provenance there (balloongym.provenance), naming `controller_version`"""
     if records is None:
         raise ValueError("records= is the folder holding the split's records (balloongym.splits)")
-    parts = []
+    res, pieces = _evaluate_windows(task, controller, split, records, keep=out is not None, **kwargs)
+    if out is not None:
+        from balloongym import provenance
+
+        settings = {k: v for k, v in kwargs.items() if k not in ("params", "log")}
+        provenance.write(out, provenance.make(task, controller, pieces, list(splits.get(split).windows), kwargs.get("params"),
+                                              controller_version, **settings))
+    return res
+
+
+def _evaluate_windows(task: Task | missions.Mission, controller, split, records, keep: bool = False, **kwargs):
+    """(evaluate_split's arrays, each window's provenance piece if `keep`), one record loaded at a time"""
+    parts, pieces = [], []
     for window in splits.get(split).windows:
-        res = evaluate(task, load(str(splits.record_path(records, window))), controller, seeds=window.seeds, **kwargs)
+        path = splits.record_path(records, window)
+        wind = load(str(path))
+        res = evaluate(task, wind, controller, seeds=window.seeds, **kwargs)
         res["seed"] = np.array(window.seeds)
         res["window"] = np.array([window.start.isoformat()] * len(window.seeds))
         parts.append(res)
-    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        if keep:
+            from balloongym import provenance
+
+            pieces.append(provenance.piece(task, wind, window.seeds, res, record=path, start=window.start))
+    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}, pieces
 
 
 def summary(values: np.ndarray, n_boot: int = 2000, seed: int = 0) -> dict[str, float]:
