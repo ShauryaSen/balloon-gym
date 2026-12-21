@@ -1,18 +1,17 @@
 \documentclass[10pt]{article}
-\usepackage{rlj}
+\usepackage[accepted]{rlj}
 \usepackage{booktabs,array}
 \usepackage{tikz}
 \usepackage{amsmath,amssymb,bm}
 \newcommand{\papername}{BalloonGym: A Fast, Configurable Benchmark for Stratospheric Balloon Control}
 \title{\papername}
+\author{Rohan Shankar\textsuperscript{1}, Shaurya Sen\textsuperscript{1}}
+\emails{}
+\affiliations{\textsuperscript{1}Cornell University}
 \setrunningtitle{BalloonGym}
 \keywords{balloon control, reinforcement learning, benchmark}
 \begin{document}
-\nolinenumbers
-\fancyhead[L]{\small BalloonGym}\fancyhead[R]{\small Working draft}
-\setlength{\parskip}{2pt}
-\setlength{\textfloatsep}{10pt}
-{\LARGE\bfseries\raggedright\papername\par}
+\maketitle
 
 \begin{abstract}
 Stratospheric balloons present a unique control problem in which agents navigate horizontally by adjusting their altitude to exploit atmospheric winds. This setting brings together several fundamental challenges in reinforcement learning, including indirect control, long-horizon planning, partial observability, environmental uncertainty and multi-agent coordination. Despite its practical applications and rich research potential, existing simulation infrastructure offers limited support for studying these challenges across diverse balloon missions.
@@ -442,7 +441,6 @@ By combining flexible simulation with standardized evaluation, BalloonGym provid
 %    and forecast uncertainty experiments.
 % ---------------------------------------------------------------
 
-\small
 \bibliographystyle{rlj}
 \bibliography{references}
 
