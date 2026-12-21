@@ -3,7 +3,7 @@
     QR-DQN   station keeping: balloongym.sim.qrdqn, BLE's recipe (decision 57). The paper's network is SETUP_C (3 layers
              of 256, learning rate 5e-5); QRConfig() is BLE's own (8 layers of 600). train_transfer is the paper's loop:
              many weather windows, checkpoints chosen on a validation panel.
-    PPO      the fleet tasks, one policy shared by every balloon (MAPPO with parameter sharing). train_fleet trains it on
+    PPO      the fleet tasks, one shared policy and a per-balloon value estimate. train_fleet trains it on
              area coverage or targeted observation (balloongym.missions), FLEET_RL its settings (PPO's usual, untuned);
              train_ppo on the on-hold reach, max_distance and waypoints tasks (balloongym.sim.rl.train).
 

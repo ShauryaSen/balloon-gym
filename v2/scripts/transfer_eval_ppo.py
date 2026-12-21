@@ -7,8 +7,10 @@ transfer_eval.py runs unchanged: the same manifest checks, launches, padding, si
 policy hooks are swapped: load_policy reads a PPO params .npz (checking its shapes against PPOConfig's network),
 coast_params gives a PPO network whose greedy action is always STAY, and make_scorer flies PPO's greedy action
 through transfer_train_ppo.evaluate (qrdqn.evaluate with the action swapped, held for PPOConfig.repeat steps).
---ppo-config takes the run's config.json (network shape and repeat); every run of the table shares one.
+Read config.json beside each checkpoint, or pass --ppo-config PATH for standalone weights.
+Every policy must agree on the decision interval. Network shapes cannot identify it.
 """
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -59,16 +61,41 @@ def make_scorer(config: station_env.EnvConfig):
     return score, compiled
 
 
+def replay_config(argv):
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--ppo-config", type=Path)
+    opts, remaining = parser.parse_known_args(argv)
+    inputs = argparse.ArgumentParser(allow_abbrev=False)
+    inputs.add_argument("--manifest", required=True, type=Path)
+    inputs.add_argument("--policy", action="append", default=[], metavar="NAME=PATH")
+    args, _ = inputs.parse_known_args(remaining)
+    configs = [opts.ppo_config] if opts.ppo_config else []
+    for item in args.policy:
+        name, sep, path = item.partition("=")
+        if not (name and sep and path):
+            inputs.error("--policy requires NAME=PATH")
+        adjacent = Path(path).with_name("config.json")
+        if adjacent.is_file():
+            configs.append(adjacent)
+        elif opts.ppo_config is None:
+            inputs.error(f"{adjacent} missing. Supply --ppo-config with the training run's repeat.")
+    config = None
+    for source in dict.fromkeys(configs):
+        fields = json.loads(source.read_text())
+        repeat = fields.get("repeat")
+        if type(repeat) is not int or repeat <= 0 or 960 % repeat:
+            inputs.error(f"{source}: explicit integer repeat must divide 960 steps")
+        if config is not None and repeat != config.repeat:
+            inputs.error(f"{source}: repeat {repeat} conflicts with {config.repeat}. Score different cadences separately.")
+        if config is None:
+            config = PPOConfig(**fields)
+    return config or PPOConfig(), args.manifest, remaining
+
+
 def main(argv=None):
     global SHAPES, TEMPLATE, CONFIG
-    argv = list(sys.argv[1:] if argv is None else argv)
-    config = PPOConfig()
-    if "--ppo-config" in argv:  # the frozen network's shape, from a run's config.json
-        i = argv.index("--ppo-config")
-        fields = json.loads(Path(argv[i + 1]).read_text())
-        config = PPOConfig(**fields)
-        del argv[i:i + 2]
-    manifest = json.loads(Path(argv[argv.index("--manifest") + 1]).read_text())
+    config, path, argv = replay_config(sys.argv[1:] if argv is None else argv)
+    manifest = json.loads(path.read_text())
     CONFIG = config
     TEMPLATE = template(len(manifest["altitude_km"]), config)
     SHAPES = _shapes(TEMPLATE)

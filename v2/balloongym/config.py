@@ -351,6 +351,9 @@ class Config:
         """A configuration from save's JSON, from a provenance file's "config", or from such a dict"""
         data = path_or_dict if isinstance(path_or_dict, dict) else json.loads(Path(path_or_dict).read_text())
         data = data.get("config", data)
+        if "mission" not in data:
+            raise ValueError("no configuration to replay: this run's task had settings outside the configuration "
+                             f"(its provenance holds {sorted(data)})")
         mission = data["mission"]
         if mission not in BENCHMARK:
             raise ValueError(f"mission is one of {BENCHMARK}, not {mission!r}")
@@ -390,9 +393,12 @@ def _evaluation(mission: str, given: dict) -> dict:
     if out["seeds"] is not None:
         out["seeds"] = tuple(int(s) for s in out["seeds"])
         if out["split"] is not None:
-            outside = set(out["seeds"]) - set(splits.get(out["split"]).seeds)
+            own = splits.get(out["split"]).seeds
+            outside = set(out["seeds"]) - set(own)
             if outside:
                 raise ValueError(f"seeds {sorted(outside)[:5]} are not launches of {out['split']}")
+            if sorted(out["seeds"]) == sorted(own):
+                out["seeds"] = None  # every launch of the split, once each: the split itself (as provenance.make reads it)
     metric = given.get("metric", METRIC[mission])
     if metric not in METRICS[mission]:
         raise ValueError(f"{mission}'s metric is one of {METRICS[mission]}, not {metric!r}")

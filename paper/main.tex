@@ -141,17 +141,15 @@ A balloon that encounters a wind reversal can inform its neighbors before they r
 
 \section{Computational Efficiency and Standardized Evaluation}
 \subsection{Computational Efficiency}
-Developing reinforcement learning algorithms for stratospheric balloons requires repeated simulation of long-duration flights across diverse atmospheric conditions. Consequently, the computational cost of simulation can substantially limit the scale of experiments and the range of algorithms that researchers can investigate.
 
-BalloonGym is implemented using JAX, enabling parallel execution of balloon dynamics, atmospheric interpolation and controller evaluation on hardware accelerators. Independent trajectories can be simulated in batches, allowing researchers to collect experience across many atmospheric conditions simultaneously.
+BalloonGym uses JAX to compile the simulation and run independent balloon trajectories in parallel. We measure the rate at which the simulator advances flights separately from the time required to train and evaluate controllers.
 
-In our experiments, training a station-keeping controller using 128 parallel balloons and 40 million environment transitions required a median of approximately 60 minutes on a single NVIDIA RTX 6000 Ada GPU using the simplified balloon model.
-
-Table~\ref{tab:speed} reports environment throughput for a three-minute station-keeping step. On one CPU core, the jitted environment executes 373,345 steps per second and the Gymnasium interface 2,632, compared with 68 for the Balloon Learning Environment. Batched on one GPU, throughput grows from 0.34 million steps per second at 128 parallel balloons to 57.8 million at 16,384, and a 960-step episode takes under 0.4 seconds at every batch size. BLE's shipped trainer processes 23.2 transitions per second, so the 40 million transitions above would take an estimated 20 days. Scoring six controllers on the 384-launch reference evaluation takes about two minutes on three CPU cores. These comparisons are not like for like: BLE integrates a more detailed balloon in ten-second sub-steps and refreshes a Gaussian-process wind estimate over 181 pressure levels at every step, and it provides no batched interface.
+\paragraph{Simulation throughput.}
+On a single CPU core, BalloonGym's compiled simulator advances 13,346 steps per second using our implementation of BLE's balloon dynamics, compared with 68 steps per second in BLE (Table~\ref{tab:speed}). The two implementations also differ in atmospheric estimation and execution strategy, so the comparison measures their combined effect. With the kinematic model, a single NVIDIA RTX 6000 Ada GPU advances 57.8 million steps per second across 16,384 simultaneous balloons.
 
 \begin{table}[ht]
 \centering\small
-\caption{Environment throughput for one three-minute station-keeping step, measured on the same cluster (steps per second).}
+\caption{Aggregate station-keeping simulation throughput. Each step advances one balloon by three minutes. CPU runs use one Intel Xeon Gold 6448Y core. GPU rows give batch sizes. BalloonGym uses kinematic dynamics unless indicated.}
 \label{tab:speed}
 \begin{tabular}{@{}llr@{}}
 \toprule
@@ -159,7 +157,8 @@ Environment & Hardware & Steps per second \\
 \midrule
 Balloon Learning Environment & 1 CPU core & 68 \\
 BalloonGym, Gymnasium interface & 1 CPU core & 2,632 \\
-BalloonGym, jitted JAX interface & 1 CPU core & 373,345 \\
+BalloonGym, compiled JAX (BLE dynamics) & 1 CPU core & 13,346 \\
+BalloonGym, compiled JAX (kinematic) & 1 CPU core & 373,345 \\
 BalloonGym, 128 balloons & 1 GPU & 0.34M \\
 BalloonGym, 1,024 balloons & 1 GPU & 2.8M \\
 BalloonGym, 4,096 balloons & 1 GPU & 11.0M \\
@@ -168,66 +167,119 @@ BalloonGym, 16,384 balloons & 1 GPU & 57.8M \\
 \end{tabular}
 \end{table}
 
-This computational efficiency makes it practical to repeat training across multiple random initializations, investigate alternative environmental configurations and evaluate controllers over large collections of atmospheric scenarios.
+\paragraph{Training and evaluation cost.}
+With 128 balloons in parallel, training a station-keeping controller for 40 million transitions took a median of 59.8 minutes across 15 runs on one RTX 6000 Ada GPU using the kinematic model. Evaluating five trained policies and the drift baseline on all 384 station-keeping scenarios took approximately two minutes on three CPU cores for 2,304 simulated flights.
 
 \subsection{Standardized Evaluation}
-While configurability supports a broad range of research objectives, meaningful comparisons between algorithms require consistent evaluation conditions. BalloonGym therefore defines a reference configuration for each mission, specifying balloon dynamics, atmospheric conditions, initial states, available information, action frequencies and evaluation metrics (Table~\ref{tab:reference}).
 
-\begin{table}[ht]
+BalloonGym fixes the evaluation conditions for each reference mission while allowing researchers to choose how they train their controllers. Within a mission, all controllers face the same launch conditions, underlying winds, information access rules and scoring procedure (Table~\ref{tab:reference}). The decision interval specifies how often a controller may change its command. Controllers may repeat a command across multiple intervals.
+
+\begin{table}[htbp]
 \centering\small
-\caption{Reference mission configurations.}
+\caption{Reference mission configurations. Sensing specifies the measurements available to a controller. A controller may use a subset of these inputs.}
 \label{tab:reference}
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}llll@{}}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llll@{}}
 \toprule
 Parameter & Station keeping & Fleet area coverage & Targeted observation \\
 \midrule
 Flight duration & 48 h & 48 h & 48 h \\
-Number of balloons & 1 & 4 & 4 \\
+Balloon model & Kinematic & Kinematic & Kinematic \\
+Fleet size & 1 & 4 & 4 \\
+Launch & On station & 250 km ring & 250 km ring \\
+Action & Rise, hold, descend & Bounded climb rate & Bounded climb rate \\
 Decision interval & 3 min & 1 h & 1 h \\
-Geographic objective & Fixed station & 500 km radius region & 8 observation sites \\
-Operational radius & 50 km & 100 km footprint & 50 km observation radius \\
-Temporal objective & Continuous & Continuous & 6 h windows every 12 h \\
-Evaluation metric & TWR50 & Mean area coverage & Observation completion \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-For each mission, we provide a common collection of evaluation scenarios derived from historical atmospheric conditions. The reference evaluation consists of 384 launches distributed across twelve monthly weather records from 2022. A separate collection of 128 launches from 2021 is used for model selection and validation.
-
-Controllers are evaluated on identical atmospheric realizations and initial conditions within each mission. This allows researchers to compare algorithms directly and examine differences in performance across individual scenarios.
-
-Researchers may additionally define custom evaluation configurations to investigate particular geographic, physical or operational conditions.
-
-\section{Baselines and Open Challenges}
-We establish baseline performance across the three reference missions using controllers representing different approaches to balloon navigation.
-
-\textbf{Drift.} A passive control strategy maintains the initial altitude of each balloon throughout the mission. This provides a reference for the performance achievable without active navigation.
-
-\textbf{Planning and heuristic control.} For station keeping, we evaluate a model predictive controller that searches over future altitude trajectories using atmospheric forecasts corrected by onboard measurements. For the fleet missions, we evaluate a hand-designed steering strategy that selects altitude adjustments using predicted trajectories over a twelve-hour horizon.
-
-\textbf{Reinforcement learning.} We evaluate a distributional value-based controller (QR-DQN, \citealt{qrdqn}) for station keeping and a policy optimization approach (PPO, \citealt{ppo}) for the fleet missions. The fleet controllers share policy parameters across balloons and are trained to maximize collective mission performance.
-
-\begin{table}[ht]
-\centering\small
-\caption{Baseline performance across the three reference missions. Scores are expressed as percentages of each mission's objective. Learned results report the mean and standard deviation over five training runs.}
-\label{tab:baselines}
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
-\toprule
-Mission & Drift & Planning or heuristic & Reinforcement learning \\
-\midrule
-Station keeping & 5.7 & 23.1 & $\mathbf{25.3\pm0.5}$ \\
-Fleet area coverage & 6.9 & \textbf{11.5} & $9.3\pm0.5$ \\
-Targeted observation & 4.8 & \textbf{10.9} & $5.7\pm0.2$ \\
+Forecast & 24 h persistence & 24 h persistence & 24 h persistence \\
+Wind measurements & Own & Shared across fleet & Shared across fleet \\
+Mission & Fixed station & 500 km radius region & 8 sites \\
+Radius & 50 km tolerance & 100 km footprint & 50 km observation \\
+Scoring period & Entire flight & Entire flight & 6 h every 12 h \\
+Metric & TWR50 & Mean area coverage & Visit completion rate \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-All active control approaches improve upon passive drift (Table~\ref{tab:baselines}). For station keeping, the learned controller maintains proximity to the station for an average of 12.14 hours over a 48-hour flight, compared with 11.08 hours for the planning baseline.
+\paragraph{Evaluation scenarios.}
+We use ERA5 to replay historical winds independently of the weather source used for training. Each year contains twelve ten-day records beginning on the 16th of each month. The records span all longitudes from $30^\circ$S to $30^\circ$N, with winds sampled at 18 heights on a $1^\circ$ grid every six hours. This design samples seasonal variation in tropical winds while keeping the evaluation set small enough to replay across methods.
 
-The fleet missions present additional challenges. The hand-designed steering strategy outperforms the learned policies on both objectives, completing nearly twice as many observation opportunities in the targeted observation mission.
+\paragraph{Training and model selection.}
+Researchers may vary training data, rewards and computational budgets. They must disclose these choices, any additional information used during training and the computational cost of selecting actions. We use 128 launches from 2021 for validation and model selection. The 384 test launches from 2022 (32 per month) are reserved for final evaluation and excluded from training and model selection. Comparisons of learning efficiency additionally require matched training budgets.
 
-These results motivate several directions for algorithm development. In area coverage, controllers must balance individual navigation decisions against the spatial distribution of the fleet. In targeted observation, explicit task allocation and reasoning about future observation opportunities may improve collective performance. The interaction between atmospheric uncertainty, communication and coordinated decision-making remains an open research problem.
+\paragraph{Reporting results.}
+We average mission scores over test launches for each controller. For learned controllers, we report the mean and standard deviation of these averages across five independent training runs. Comparing scores on the same launches also allows paired analysis of performance differences. When researchers change a reference condition, such as the number of balloons or the duration of an observation window, they should report the result separately and rerun the relevant baselines under the same conditions.
+
+\section{Baselines and Open Challenges}
+\label{sec:baselines}
+
+We compare domain-specific planners and general-purpose reinforcement learning algorithms across the three missions.
+
+\subsection{Baseline Controllers}
+
+\paragraph{Planning-based controllers.}
+For station keeping, we adapt first-order model predictive control (FOMPC) from \citet{mpc}. The controller uses gradients of predicted flight trajectories to refine a sequence of altitude commands. It plans twelve hours ahead and replans every 72 minutes using forecasts corrected by onboard wind measurements.
+
+\textbf{Greedy steering.} For both fleet missions, the controller considers each balloon in turn. It predicts twelve-hour trajectories for seven altitude choices and selects the one that adds the most coverage or new observations given the other balloons' plans. It revises these choices hourly using the uncorrected forecast.
+
+\textbf{Cooperative MPC (proposed).} The coverage planner would use shared wind readings to evaluate two-stage altitude plans. It would revisit each balloon's plan after the others choose theirs, counting overlapping footprints only once.
+
+\textbf{Multi-agent rollout (proposed).} For targeted observation, we propose adapting the rollout method of \citet{bertsekasRollout}. For each candidate first-hour action, the planner would simulate the fleet following greedy steering thereafter under several plausible wind fields. It would favor actions that yield the most distinct observation opportunities on average, accounting for deadlines and redundant assignments.
+
+\paragraph{Reinforcement learning controllers.}
+For station keeping, we train a quantile regression deep Q-network (QR-DQN) to estimate the distribution of future returns for each altitude command \citep{qrdqn}. We also plan to evaluate Perciatelli44, the pretrained controller released with the Balloon Learning Environment \citep{ble} following Project Loon's work on balloon navigation \citep{loon}, under the same reference conditions.
+
+\textbf{Proximal policy optimization (PPO).} We train PPO policies for all three missions \citep{ppo}. For station keeping, PPO holds each command for ten steps (30 minutes), while QR-DQN selects an action every three minutes. In fleet missions, the balloons share policy parameters, receive a common reward and use wind estimates corrected by fleet measurements. Each balloon estimates future returns from its own observation.
+
+\textbf{Multi-agent PPO (MAPPO, proposed).} To study the value of fleet-wide information during training, we propose a centralized value function that estimates future returns from the state of the entire fleet \citep{yuMAPPO}. Each balloon would still select actions from its own observations during flight.
+
+\paragraph{Passive reference.}
+Under passive drift, each balloon holds its initial altitude throughout the flight.
+
+\subsection{Benchmark Performance}
+
+Table~\ref{tab:baselines} reports results on the same 384 reference scenarios within each mission. The fleet comparisons reflect both how controllers plan and how they use the available wind measurements.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Reference mission scores (\%). Higher is better. Bold indicates the highest measured mean in each column. For policies trained in BalloonGym, we report the mean and standard deviation across five training runs. Dashes indicate comparisons outside the suite and TBD marks pending implementation or evaluation.}
+\label{tab:baselines}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Controller & Station keeping & Fleet area coverage & Targeted observation \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Passive reference}}\\
+Drift & 5.7 & 6.9 & 4.8 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Planning-based controllers}}\\
+Greedy steering & --- & \textbf{11.5} & \textbf{10.9} \\
+FOMPC & 23.1 & --- & --- \\
+Cooperative MPC & --- & TBD & --- \\
+Multi-agent rollout & --- & --- & TBD \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Reinforcement learning}}\\
+Perciatelli44 & TBD & --- & --- \\
+QR-DQN & $25.3\pm0.5$ & --- & --- \\
+PPO & $\mathbf{25.5\pm0.5}$ & $9.3\pm0.5$ & $5.7\pm0.2$ \\
+MAPPO & --- & TBD & TBD \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{Station keeping.}
+QR-DQN and PPO perform similarly. Both keep the balloon within 50\,km of the station for approximately one hour longer per 48-hour flight than our adaptation of FOMPC.
+
+\paragraph{Fleet area coverage.}
+Greedy steering outperforms shared-policy PPO and reaches about 72\% of the idealized geometric maximum. Four non-overlapping 100\,km footprints inside a 500\,km disk cover $4(100/500)^2=16\%$ of its area. This continuous approximation ignores wind constraints and the scoring grid.
+
+\paragraph{Targeted observation.}
+Each flight offers 32 opportunities across eight sites and four windows per site. Greedy steering completes an average of 3.5 opportunities per flight, nearly twice PPO's 1.8. Passive drift alone completes 1.5. How many missed opportunities were physically reachable remains unknown.
+
+\subsection{Open Challenges}
+
+\textbf{Planning under uncertainty.} Given the similar station-keeping scores of planning and learning, can a controller improve on both by learning when the forecast is reliable enough to follow a planned trajectory?
+
+\textbf{Cooperative navigation.} Can a learned fleet controller surpass greedy steering by anticipating where its teammates will provide coverage and moving toward regions they will leave uncovered?
+
+\textbf{Long-horizon task allocation.} Why does PPO complete so few additional observations over drift? Can assigning sites explicitly help the fleet recognize when passing up a nearby observation would allow it to complete several later ones?
 
 \section{Research Enabled by BalloonGym}
 \label{sec:studies}

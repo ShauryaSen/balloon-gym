@@ -21,7 +21,13 @@ A provenance holds:
                  station, goals or region centre and sites, and every per-launch result (score, value, ...)
 
 RECORD_SHA256 lists the published records' hashes. A listed record whose file hashes differently makes the run
-custom. It is empty until the split records are published, so until then the label trusts the records folder.
+custom. It is empty until the split records are published, so until then the label trusts the records folder,
+except where a record contradicts its window (record_mismatch): its own start_time is not the window's, its declared
+source is not ERA5, or it carries a forecast other than the reference's (24 h persistence of its own truth, which
+the published records leave to wind.load). Any of these makes the run custom, with the reason in "notes".
+
+A controller that reads the true wind (PRIVILEGED: mpc_truth, hindsight) is a privileged diagnostic, not a
+comparison under the reference's information: its run is custom and its controller entry says "privileged".
 """
 
 from __future__ import annotations
@@ -41,6 +47,9 @@ from balloongym.wind import Wind
 
 FORMAT = "balloongym.provenance"
 RECORD_SHA256: dict[str, str] = {}  # file name -> sha256 of the published record
+REFERENCE_SOURCE = "ERA5"  # a record that declares a source must name this one to count as the split's own
+REFERENCE_FORECAST_LAG_HOURS = 24.0  # the reference forecast: the truth this many hours earlier (wind.persistence)
+PRIVILEGED = {"mpc_truth": "plans on the true wind", "hindsight": "plans on the true wind for the whole flight"}
 
 
 def sha256_file(path: str | Path) -> str:
@@ -69,6 +78,36 @@ def _record_start(path: str | Path | None) -> dt.datetime | None:
         if "start_time" not in f.files:
             return None
         return dt.datetime.fromisoformat(str(f["start_time"]))
+
+
+def _record_source(path: str | Path) -> str | None:
+    with np.load(path) as f:
+        return str(f["source"]) if "source" in f.files else None
+
+
+def forecast_kind(wind: Wind) -> str:
+    """The forecast's kind: "persistence24", the reference's (the truth 24 h earlier, wind.persistence), else "other"."""
+    from balloongym.wind import persistence
+
+    reference = persistence(wind.truth, REFERENCE_FORECAST_LAG_HOURS)
+    a, b = np.asarray(wind.earlier.uv), np.asarray(reference.uv)
+    same = a.shape == b.shape and all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in
+                                      zip(wind.earlier[:4], reference[:4])) and np.allclose(a, b, rtol=0.0, atol=1e-6)
+    return "persistence24" if same else "other"
+
+
+def record_mismatch(info: dict, start: dt.datetime | None) -> list[str]:
+    """Why a split record is not the window's reference weather, from what the record itself says (empty: nothing)"""
+    out = []
+    own = info.get("record_start_time")
+    if own is not None and start is not None and dt.datetime.fromisoformat(own) != start:
+        out.append(f"{info['file']} starts at {own}, its window at {start.isoformat()}")
+    source = info.get("source")
+    if source is not None and REFERENCE_SOURCE.lower() not in source.lower():
+        out.append(f"{info['file']} declares source {source!r}, not {REFERENCE_SOURCE}")
+    if info.get("forecast") not in (None, "persistence24"):
+        out.append(f"{info['file']} carries a forecast other than 24 h persistence of its truth")
+    return out
 
 
 def _balloons(lat, lon, altitude_km) -> list[dict]:
@@ -104,12 +143,22 @@ def piece(task: Task | missions.Mission, wind: Wind, seeds, results: dict, recor
           start: dt.datetime | None = None) -> dict:
     """One wind's share of a run: the record (name, hour-0 time, sha256) and its launches with their results"""
     seeds = [int(s) for s in seeds]
-    start = start or _record_start(record)
+    own = _record_start(record)
+    start = start or own
     if record is not None:
         info = {"file": Path(record).name, "sha256": sha256_file(record), "kind": "file"}
+        info["record_start_time"] = own.isoformat() if own else None
+        info["source"] = _record_source(record)
     else:
         info = {"file": None, "sha256": sha256_arrays(wind), "kind": "arrays"}
     info["start_time"] = start.isoformat() if start else None
+    info["forecast"] = forecast_kind(wind)
+    if record is not None:
+        info["mismatch"] = record_mismatch(info, start)
+    declared = (task.cfg if isinstance(task, missions.Mission) else task).record_utc
+    if declared and start is not None and dt.datetime.fromisoformat(declared) != start:
+        info["timing"] = (f"record_utc {declared} is not this record's hour 0 ({start.isoformat()}): launch_utc was "
+                          "placed against the configuration's hour 0, not the record's")
     rows = launch_rows(task, wind, seeds)
     for i, row in enumerate(rows):
         row["record"] = info["file"]
@@ -140,7 +189,8 @@ def controller_info(controller, params=None, version: str | None = None, **setti
     else:
         name = f"{getattr(controller, '__module__', '')}.{getattr(controller, '__qualname__', type(controller).__name__)}".lstrip(".")
     return {"name": name, "version": version, "params_sha256": None if params is None else sha256_arrays(params),
-            "settings": {k: repr(v) for k, v in settings.items() if v is not None}}
+            "settings": {k: repr(v) for k, v in settings.items() if v is not None},
+            "privileged": PRIVILEGED.get(controller) if isinstance(controller, str) else None}
 
 
 def make(task: Task | missions.Mission | Config, controller, pieces: list[dict], windows: list | None = None, params=None,
@@ -158,6 +208,13 @@ def make(task: Task | missions.Mission | Config, controller, pieces: list[dict],
                if p["record"]["file"] in RECORD_SHA256 and RECORD_SHA256[p["record"]["file"]] != p["record"]["sha256"]]
     if altered:
         notes.append(f"records differ from the published ones: {', '.join(altered)}")
+    mismatched = [reason for p in pieces for reason in p["record"].get("mismatch", [])]
+    notes += mismatched
+    notes += [p["record"]["timing"] for p in pieces if p["record"].get("timing")]
+    altered += [p["record"]["file"] for p in pieces if p["record"].get("mismatch")]
+    who = controller_info(controller, params, controller_version, **controller_settings)
+    if who["privileged"]:
+        notes.append(f"{who['name']} {who['privileged']}: a privileged diagnostic, not a reference comparison")
     named = _named_split(windows) if windows else None
     run = None
     if base is not None:
@@ -167,9 +224,10 @@ def make(task: Task | missions.Mission | Config, controller, pieces: list[dict],
         else:
             run = base.replace(weather="user" if base["weather"] == WEATHER else base["weather"], split=None, seeds=seeds)
     resolved = run.resolve() if run is not None else {"task": repr(task)}
-    return _plain({"format": FORMAT, "balloongym": __version__, "label": run.label if run is not None else "custom",
+    label = run.label if run is not None and not who["privileged"] else "custom"
+    return _plain({"format": FORMAT, "balloongym": __version__, "label": label,
                    "config": resolved, "records": [p["record"] for p in pieces], "seeds": seeds,
-                   "controller": controller_info(controller, params, controller_version, **controller_settings),
+                   "controller": who,
                    "launches": [row for p in pieces for row in p["launches"]], "notes": notes})
 
 
