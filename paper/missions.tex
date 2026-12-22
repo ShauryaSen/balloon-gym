@@ -1,4 +1,4 @@
-\begin{figure}[t]
+\begin{figure}[htbp]
 \centering
 \definecolor{sea}{HTML}{136C75}
 \definecolor{ink}{HTML}{203C59}
@@ -22,6 +22,8 @@
 \foreach \x/\y in {-.28/.62,-.03/.41,.66/-.3,-.65/-.54}
  \fill[ink] (\x,\y) circle (.035);
 \draw[ink,thin] (-.16,.52) -- (-.86,.93) -- (-1.36,.93) node[above] {Overlap};
+\node at (.59,.62) {$\mathcal R$};
+\draw[ink,thin] (.86,-.45) -- (1.19,-.73) -- (1.39,-.73) node[right,inner sep=1pt] {$\mathcal C_{i,j}$};
 \node at (0,-1.57) {Union of four footprints};
 \end{scope}
 \begin{scope}[shift={(9.1,0)}]
@@ -36,6 +38,6 @@
 \draw[ink!25] (-2.13,-1.9) -- (11.23,-1.9);
 \node at (4.55,-2.2) {Launch and winds $\longrightarrow$ forecast and local readings $\longrightarrow$ altitude decisions $\longrightarrow$ tracks and scores};
 \end{tikzpicture}
-\caption{Three ways to score wind-driven motion. Left, time outside the station radius earns no credit. Middle, overlapping footprints contribute once. Right, two tracks cross the same open site (filled) during one window. A second visit adds no credit. Schematics use different spatial scales.}
+\caption{Three ways to score wind-driven motion. Left, time outside the station radius earns no credit. Middle, the region $\mathcal R$ contains four footprints $\mathcal C_{i,j}$. Overlap counts once. Right, two tracks cross the same open site (filled) during one window. A second visit adds no credit. Schematics use different spatial scales.}
 \label{fig:missions}
 \end{figure}
