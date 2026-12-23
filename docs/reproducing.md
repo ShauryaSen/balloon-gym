@@ -10,7 +10,7 @@
 | `valid2021` | 12 windows of 2021 (`era5_val/`) | 128 (`200,000..200,127`) | Model and checkpoint selection |
 | `test2022` | 12 windows of 2022 (`era5_test_coarse/`) | 384 (`0..383`, 32/month) | Final reporting (run once) |
 
-The 24 split records are hosted publicly on Hugging Face (`ssen-dev/balloongym-era5`, pinned revision). On the first
+The 24 split records are hosted publicly on Hugging Face ([ssen-dev/balloongym-era5](https://huggingface.co/datasets/ssen-dev/balloongym-era5), pinned revision). On the first
 call to `bg.evaluate_split(...)`, missing files are downloaded into `$BALLOONGYM_RECORDS/<split_folder>` (default
 `~/.cache/balloongym`) and verified against `splits.RECORD_SHA256`.
 

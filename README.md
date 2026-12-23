@@ -4,6 +4,9 @@ BalloonGym is a fast, configurable JAX and Gymnasium benchmark for stratospheric
 48-hour reference missions: station keeping, fleet area coverage, and targeted observation. Balloons steer only by
 changing altitude in winds that are separate from the controller's forecasts and onboard measurements.
 
+[Weather data on Hugging Face](https://huggingface.co/datasets/ssen-dev/balloongym-era5) · [Missions](docs/missions.md) · [Configuration](docs/configuration.md) ·
+[Extending](docs/extending.md) · [Reproducing the paper](docs/reproducing.md)
+
 ![The three reference missions: station keeping, fleet area coverage and targeted observation](docs/missions.png)
 
 ## Install
@@ -96,8 +99,8 @@ from balloongym.train import FLEET_RL, SETUP_C, STATION_PPO, train_fleet, train_
 
 ## Data and Reproducing the Paper
 
-The 24 ERA5 benchmark records (`valid2021` with 128 launches and `test2022` with 384 launches) are hosted on Hugging Face
-and download automatically on first `bg.evaluate_split` call into `$BALLOONGYM_RECORDS` (default `~/.cache/balloongym`),
+The 24 ERA5 benchmark records (`valid2021` with 128 launches and `test2022` with 384 launches) are hosted on
+[Hugging Face](https://huggingface.co/datasets/ssen-dev/balloongym-era5) and download automatically on first `bg.evaluate_split` call into `$BALLOONGYM_RECORDS` (default `~/.cache/balloongym`),
 verified against `splits.RECORD_SHA256`. See [docs/reproducing.md](docs/reproducing.md) for `scripts/reproduce_table.py`,
 the study scripts, and `paper/tables.py`. The adapted cBottle checkpoint used in Section 6.2 is not public yet.
 
