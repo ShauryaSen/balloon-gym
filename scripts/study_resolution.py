@@ -1,4 +1,4 @@
-"""Re-implementation of the vertical-resolution training study (Section 6.1 / Table 6) using the public API.
+"""Re-implementation of the vertical-resolution training study (Section 6.1 and paper/appendix.tex) using the public API.
 
     python scripts/study_resolution.py --levels 2 6 18 --steps 20000
 

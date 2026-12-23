@@ -1,0 +1,135 @@
+% Appendix removed from main.tex on Dec 23, 2026. Not compiled. Restore with \appendix\input{appendix} before \end{document}.
+\section{Baseline Controllers and Training Details}
+\label{app:baselines}
+\subsection{Planning Controllers}
+\paragraph{First-order model predictive control (FOMPC).}
+For station keeping, we adapt the planner of \citet{mpc}. FOMPC minimizes the predicted distance to the station summed over a 12-hour horizon. It replans every 72 minutes using the forecast corrected with onboard measurements. At each replanning step it scores 100 random plans, the previous plan and a constant-altitude plan, then refines the best using gradients of the predicted trajectory. \citet{mpc} instead penalize the discounted squared distance and low battery charge. We did not tune the planner for BalloonGym. The planner retains one measurement every 18 minutes for the entire flight, whereas the station-keeping policies retain the most recent 48 (14.4 hours).
+
+\paragraph{Greedy steering.}
+For both fleet missions, the planner considers each balloon in turn every hour. It predicts 12-hour trajectories at seven candidate altitudes using the uncorrected forecast. Given the plans already chosen for other balloons, and assuming the remaining balloons hold their altitude, it selects the altitude that adds the most coverage or completes the most additional observation opportunities.
+
+\subsection{Wind Estimation}
+The reference estimator uses Mat\'ern $3/2$ kernels with horizontal length scales of 1{,}055\,km east and 715\,km north and a time scale of 10.8 hours, together with an empirical correlation matrix across the 18 levels. We fitted these to the errors of day-old forecasts in eight weeks of tropical ERA5 winds from 2020 and 2021. Three of these weeks overlap the 2021 validation records; none are from 2022. Simulated measurements equal the local wind exactly, while the estimator assumes a measurement error of 0.5\,m/s. FOMPC and the learned policies use the corrected winds. Greedy steering uses the uncorrected forecast.
+
+\subsection{Reinforcement Learning Controllers}
+The reference RL policies observe the corrected wind profile and its uncertainty at each balloon's current location. Targeted observation also requires tracking completed visits and the time remaining in each window.
+
+\paragraph{Quantile regression deep Q-network (QR-DQN).}
+For station keeping, QR-DQN \citep{qrdqn} selects an altitude command every three minutes using this profile and the balloon's position relative to the station.
+
+\paragraph{Proximal policy optimization (PPO).}
+We train a separate PPO policy \citep{ppo} for each mission. For station keeping, the policy holds each command for 30 minutes. In each fleet mission, the four balloons share policy parameters and a common reward. Each balloon selects its own vertical velocity every hour from a local wind profile corrected with measurements from the entire fleet, its position relative to the region and its teammates, and the mission state.
+
+\subsection{Training Rewards}
+For station keeping, let $d$ denote the distance to the station in kilometres after a three-minute step. QR-DQN and PPO receive a step reward of 1 if $d\leq 50$ and $0.4\,2^{-(d-50)/100}$ otherwise. The reward encourages a return toward the station even when the balloon is outside the 50\,km radius and earns no credit toward the mission score. PPO combines the ten rewards for each command into a discounted sum with $\gamma=0.993$ and scales it by $1-\gamma$.
+
+For both fleet missions, the balloons share an hourly reward. For area coverage, the reward is the fraction of all grid cell and time pairs in the flight that the fleet covers during that hour. For targeted observation, each newly completed observation opportunity earns $1/32$. In both cases, the undiscounted rewards sum to the mission score before PPO normalizes them for training.
+
+\subsection{Training and Model Selection}
+For each of five independent training runs per learned controller, we select the checkpoint with the highest mean mission score on the 128 validation launches from 2021.
+
+\paragraph{Station keeping.}
+We train station-keeping policies on 41,728 launches from three ten-day ERA5 records in January, April and July 2019. QR-DQN is trained with 128 balloons in parallel for 40 million transitions using a network with two hidden layers of 256 units that predicts 51 quantiles per action, five-step returns, a discount of 0.993 and Adam with a learning rate of $5\times10^{-5}$. The prioritized replay buffer holds two million transitions. One batch of 32 is sampled for every four transitions, and the target network is updated every 100 updates. Following BLE, 80\% of training episodes alternate four hours of policy control with two hours of exploration. Every 5,000 vector steps the policy is evaluated on the 128 launches from 2021, and the best of 63 checkpoints is retained.
+
+PPO uses the same records, 128 parallel balloons, 40 million transitions and evaluation schedule. Its policy and value networks each have two hidden layers of 256 units. Each update uses 12 hours of flight from every balloon, with four epochs and eight minibatches. We use a learning rate of $10^{-3}$ annealed linearly to zero, a discount of 0.993 per three-minute step, $\lambda=0.95$, a policy-ratio clip of 0.2, a gradient-norm clip of 0.5, and value and entropy coefficients of 0.5 and 0.03. We selected this configuration from 12 candidates using two separate training seeds and the 2021 validation launches.
+
+\paragraph{Fleet missions.}
+All four balloons share one PPO policy per mission, whose policy and value networks each have two hidden layers of 64 units. Training samples 128 launches from each of 312 ten-day ERA5 windows from 2007--2019 and runs 2,000 iterations of 64 fleet episodes, each with four epochs and four minibatches. We use default settings, which three pilot runs on the 2021 launches did not materially improve: learning rate $3\times10^{-4}$, discount 0.99, generalized advantage estimation parameter $\lambda=0.95$, policy-ratio clip 0.2, gradient-norm clip 0.5, and value and entropy coefficients of 0.5 and $10^{-3}$. The policy is evaluated on the 2021 launches every 50 iterations, and the best checkpoint is retained.
+
+\clearpage
+\section{Simulator Validation}
+\label{app:validation}
+\paragraph{Powered balloon dynamics.}
+We replayed seven command sequences from three launch conditions (21 runs) in still air using BLE and BalloonGym's implementation of the powered superpressure balloon, fixing BLE's atmospheric profile and upwelling infrared to BalloonGym's values. The root-mean-square difference between the altitude traces had a median of 12\,m and a maximum of 53\,m across runs. The two implementations selected the same safety action on 99.94\% of steps. Their solar position estimates differed by up to $2.7^\circ$. The comparison did not exercise equipment failures.
+
+\paragraph{Observation construction.}
+BalloonGym corrects the forecast at 18 levels using recent measurements, whereas BLE conditions a Gaussian process on its measurements and evaluates it at 181 levels. BLE used its default generated winds, whereas BalloonGym used a preloaded ERA5 record. In one profiled BLE episode, constructing the observation accounted for 59\% of the step time. The throughput comparison in Table~\ref{tab:speed} includes these differences in observation construction.
+
+\paragraph{Timing runs.}
+We measured powered-balloon throughput in a separate run. In that run, the kinematic model achieved 370,443 steps per second on one CPU core and 42.8 million on one GPU. Training QR-DQN with the powered balloon took a median of 1.9 hours (range 1.5--2.6) across ten runs on several GPU types.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/throughput.pdf}
+\caption{Aggregate throughput of the kinematic balloon on one GPU as a function of batch size. The dotted line shows BalloonGym's JAX interface on one CPU core, and the dashed line shows BLE on one CPU core.}
+\label{fig:throughput}
+\end{figure}
+
+\clearpage
+\section{Station-Keeping Experiments}
+\label{app:studies}
+
+\paragraph{July fidelity study.}
+We retained 2, 3, 6, 9 or 10 approximately evenly spaced level indices, including the top and bottom levels. The one-level condition used the vertical mean. For temporal coarsening, we retained snapshots every 3, 6, 12 or 24 hours or held the first snapshot fixed. For spatial coarsening, we retained every second, fourth or eighth grid point in both horizontal directions. We used linear interpolation between retained samples.
+
+For QR-DQN, the simplified winds determined both horizontal motion and local measurements during training. We constructed the training forecast by subtracting the original record's day-old forecast error from the simplified winds. This preserved the forecast error and the policy input dimensions across settings. Each run used 40 million transitions, 128 parallel balloons and the same network architecture. We selected checkpoints using 64 separate launch locations at the training resolution. All July launches began at 00:00 UTC on July 16, 2021. At evaluation, every policy received the original day-old forecast and onboard measurements.
+
+MPC planned 12 hours ahead using the simplified winds directly or correcting them with onboard measurements. For each simplification, the correction used a covariance model fitted to the corresponding wind errors. Figure~\ref{fig:fidelity-transfer} uses 10,000 bootstrap draws of the 32 launch sites. The intervals describe variation across sites for this weather period and these trained policies.
+
+\paragraph{Annual evaluation.}
+Only the vertical-resolution subset selected after the July study was evaluated across 2022. The 18-level result in Table~\ref{tab:layers} comes from different runs than the QR-DQN baseline in Table~\ref{tab:baselines}. The baseline used three records from 2019 and selected checkpoints on 128 launches from 2021. The July 2021 record has a $2^\circ$ grid and hourly winds, whereas the baseline records have a $1^\circ$ grid and six-hourly winds. The resolution policies assumed a forecast error of 5.0\,m/s per component during training and the July evaluation, and 3.2\,m/s during the annual evaluation. The baseline used 3.2\,m/s throughout.
+
+\begin{table}[htbp]
+\centering\small
+\caption{QR-DQN on 384 test launches with 18-level winds and the reference forecast. The range gives the lowest and highest mean TWR50 among five training runs.}
+\label{tab:layers}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Training levels & Mean TWR50 & TWR50 range & Mean hours within 50 km \\
+\midrule
+2 & 13.87\% & 13.57--14.39\% & 6.66 \\
+6 & 20.87\% & 18.47--22.13\% & 10.02 \\
+18 & 22.65\% & 22.30--23.00\% & 10.87 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The mean gain from six to eighteen levels was 0.86 hours per flight. Resampling evaluation months, launches within months and training seeds gave a 95\% interval of 0.02 to 1.74 hours with seed indices paired across resolutions and $-0.03$ to 1.80 hours with seeds drawn independently.
+
+\paragraph{Training winds.}
+In Figure~\ref{fig:training-winds}a, the ERA5 training sets contain 3, 24, 72, 144 or 312 ten-day records. The smallest covers January, April and July 2019, and the largest spans 2007--2019. Every run used 41{,}728 training launches and 40 million transitions.
+
+In Figure~\ref{fig:training-winds}b, each source provided 324 samples covering 48 hours and $\pm500$\,km around the station, with the same simulated forecast errors of 3.2\,m/s per component. The random field is a Gaussian process fitted to ERA5 winds from 2007--2019. For the pretrained cBottle model, we interpolated winds at 50 and 200\,hPa to the 18 levels. The adapted model was fine-tuned on ERA5 winds from 2007--2019 to generate all 18 levels, with its noise calibrated to match ERA5's vertical correlations. Training episodes ended when a balloon left the sampled region, which occurred at different rates across sources (Table~\ref{tab:training-winds}). Performance differences therefore do not reflect wind realism alone. The test winds also come from ERA5, which may favor policies trained on ERA5.
+
+We selected all checkpoints on the 128 launches from 2021. The four-year evaluation adds 384 launches from each of 2020, 2023 and 2024. The difference between 3{,}120 and 30 days was 0.21 hours, with a 95\% interval of $-0.12$ to $0.58$ hours from resampling weather records, launches and training runs. The wind estimator was fitted partly on 2020 data.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Matched training sources. Scores are mean hours within 50\,km and standard deviations across five training runs. Differences from ERA5 use all four years, with 95\% bootstrap intervals. Exits give the percentage of training episodes that ended at the region boundary.}
+\label{tab:training-winds}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Training winds & 2022 & Four years & Difference from ERA5 & Exits \\
+\midrule
+ERA5 & $11.29\pm0.39$ & $10.73\pm0.20$ & --- & 34\% \\
+BLE & $11.46\pm0.28$ & $10.68\pm0.21$ & $-0.05$ [$-0.45$, $0.34$] & 17\% \\
+Random field & $11.19\pm0.20$ & $10.53\pm0.12$ & $-0.20$ [$-0.56$, $0.18$] & 26\% \\
+cBottle (adapted) & $10.96\pm0.17$ & $10.19\pm0.10$ & $-0.54$ [$-0.93$, $-0.15$] & 48\% \\
+cBottle (original) & $7.43\pm0.36$ & $6.89\pm0.34$ & $-3.84$ [$-4.56$, $-3.14$] & 62\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Forecast uncertainty.}
+We evaluated FOMPC and QR-DQN on the same 128 validation launches while varying the magnitude of the forecast errors. As the nominal error increased from 1.0 to 5.7\,m/s, FOMPC lost 8.2 hours on station and QR-DQN lost 1.3 hours (Table~\ref{tab:forecast}). These policies were trained only on day-old forecasts. When QR-DQN was trained at the evaluated error level, with two or three runs per level, FOMPC still led at 1.0\,m/s (19.9 against 17.4 hours), but QR-DQN led at 3.2\,m/s (16.4 against 15.6).
+
+All launches within each of the twelve weather records shared one Gaussian process error field. Its covariance combined a Mat\'ern $5/2$ spatial kernel (horizontal and vertical length scales of 544\,km and 1.3\,km) with a Mat\'ern $3/2$ temporal kernel (9.1 hours). We subtracted this field from the winds driving the balloon, varying its amplitude while preserving its pattern. The nominal error sets the scale of the field. The realized error along a trajectory can differ from this value.
+
+Both controllers corrected their forecasts using wind measurements, assuming an error of 3.2\,m/s per wind component at every setting. The estimator used the reference covariance (Appendix~\ref{app:baselines}), which differs from the covariance used to generate the errors. The reference persistence forecast has a root-mean-square error of 5.2\,m/s per component along these launches, so the estimator also understates the error in the reference mission. We reused the same five QR-DQN policies trained with day-old forecasts. We selected the reference checkpoints on these same 128 launches under the day-old forecast. Table~\ref{tab:forecast} therefore describes sensitivity on the validation set. The 5.7\,m/s setting approximates the root-mean-square discrepancy per component between day-old ERA5 winds and winds inferred from Loon flights \citep{loondata}. Matching this magnitude does not reproduce the correlations in those discrepancies.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Mean hours within 50\,km over 128 validation launches. QR-DQN values give the mean and standard deviation across training runs. Differences in the text use unrounded means.}
+\label{tab:forecast}
+\begin{tabular}{@{}rrr@{}}
+\toprule
+Nominal RMS error per component & FOMPC & QR-DQN \\
+\midrule
+1.0 m/s & 19.91 & $15.28\pm0.37$ \\
+3.2 m/s & 15.59 & $14.86\pm0.38$ \\
+5.0 m/s & 13.39 & $14.14\pm0.40$ \\
+5.7 m/s & 11.73 & $13.96\pm0.40$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+

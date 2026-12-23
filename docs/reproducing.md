@@ -39,7 +39,7 @@ print("loaded pretrained station_keeping ppo:", len(policy["actor"]), "actor lay
   python scripts/evaluate.py station_keeping qrdqn --params path/to/params_best.npz --split valid2021
   ```
 
-- **Re-implementations of Section 6 / Appendix C studies:**
+- **Re-implementations of the forecast-error and wind-resolution studies (tables in `paper/appendix.tex`):**
 
   ```bash
   python scripts/study_forecast_error.py --controller both

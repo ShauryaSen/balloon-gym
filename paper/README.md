@@ -11,6 +11,9 @@ make -C paper                # build main.pdf (needs latexmk)
 `tables.py` and the figure scripts need only NumPy and Matplotlib, except Table 3, which reads the package's
 reference configurations. They read the files below and fly nothing.
 
+Tables 6-8, the throughput figure and the controller and training details are in `appendix.tex`, which `main.tex` does not currently
+include. The numbering here is the one it gives when included.
+
 | Paper item | Data | Script | Command |
 |---|---|---|---|
 | Table 3, reference missions | `balloongym.config` | `tables.py` | `python paper/tables.py` |

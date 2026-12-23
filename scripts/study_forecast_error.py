@@ -1,4 +1,4 @@
-"""Re-implementation of the forecast-error sensitivity study (Table 8) using the public API.
+"""Re-implementation of the forecast-error sensitivity study (paper/appendix.tex) using the public API.
 
     python scripts/study_forecast_error.py --controller qrdqn
     python scripts/study_forecast_error.py --controller fompc --records /path/to/era5_val
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     a = parser.parse_args(argv)
 
     controllers = ("fompc", "qrdqn") if a.controller == "both" else (a.controller,)
-    print(f"{'Error (m/s)':12s} {'Controller':12s} {'Reproduced (h)':18s} {'Paper Table 8 (h)':18s}")
+    print(f"{'Error (m/s)':12s} {'Controller':12s} {'Reproduced (h)':18s} {'Paper (h)':18s}")
     print("-" * 64)
     for rms_ms in ERROR_LEVELS:
         for ctrl in controllers:
