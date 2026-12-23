@@ -1,0 +1,73 @@
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage[T1]{fontenc}\usepackage{times}\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,decorations.pathmorphing,decorations.markings,calc}
+\usepackage{amssymb}
+\definecolor{sea}{HTML}{136C75}\definecolor{ink}{HTML}{203C59}\definecolor{rust}{HTML}{B34A19}
+\tikzset{>={Stealth[length=4pt,width=3.2pt]},
+ lab/.style={font=\sffamily\scriptsize,text=ink},
+ wind/.style={->,line width=.6pt,decorate,decoration={snake,amplitude=.7pt,segment length=5pt,post length=4pt}},
+ pics/balloon/.style={code={
+  \begin{scope}[shift={(0,-.33)}]
+  \draw[ink,line width=.35pt] (0,0) -- (0,-.13);
+  \fill[ink] (-.045,-.13) rectangle (.045,-.21);
+  \draw[ink,line width=.5pt,fill=#1] (0,0) .. controls (-.1,.08) and (-.29,.24) .. (-.29,.42) .. controls (-.29,.62) and (-.15,.72) .. (0,.72)
+       .. controls (.15,.72) and (.29,.62) .. (.29,.42) .. controls (.29,.24) and (.1,.08) .. (0,0) -- cycle;
+  \draw[ink!70,line width=.3pt] (0,0) .. controls (-.16,.25) and (-.17,.6) .. (0,.72);
+  \draw[ink!70,line width=.3pt] (0,0) .. controls (.16,.25) and (.17,.6) .. (0,.72);
+  \end{scope}}},
+ pics/balloon/.default=white,
+ mid arrow/.style={postaction={decorate},decoration={markings,mark=at position #1 with {\arrow{>}}}}}
+\begin{document}
+\begin{tikzpicture}[font=\sffamily\footnotesize,text=ink]
+\node[font=\sffamily\bfseries\small] at (0.0,1.75) {Station keeping};
+
+\node[font=\sffamily\bfseries\small] at (4.75,1.75) {Fleet area coverage};
+
+\node[font=\sffamily\bfseries\small] at (9.5,1.75) {Targeted observation};
+
+\draw[ink!45,fill=ink!4] (0.0,-.75) ellipse (1.75 and .5);
+
+\draw[sea,line width=.9pt,fill=sea!15] (0.0,-.75) ellipse (.8 and .23);
+\fill[ink] (0.0,-.75) ++(-.09,-.06) -- ++(.18,0) -- ++(-.09,.15) -- cycle;
+\draw[ink!40,dashed] (0.0,-.62) -- (0.35,.55);
+\pic[scale=.75] at (0.35,.85) {balloon=sea!25};
+\node[lab,anchor=west] at (0.82,-.75) {50 km};
+\draw[wind,sea] (0.75,.95) -- ++(.7,0); \draw[wind,rust] (1.45,.45) -- ++(-.7,0);
+\draw[ink!45,fill=ink!4] (4.75,-.75) ellipse (1.75 and .5);
+
+\draw[sea,line width=.6pt,fill=sea!22] (3.8,-0.96) ellipse (.36 and .11);
+\draw[sea,line width=.6pt,fill=sea!22] (4.45,-0.69) ellipse (.36 and .11);
+\draw[sea,line width=.6pt,fill=sea!22] (5.15,-0.54) ellipse (.36 and .11);
+\draw[sea,line width=.6pt,fill=sea!22] (5.75,-0.81) ellipse (.36 and .11);
+\draw[ink!50,densely dotted,line width=.6pt] (3.9499999999999997,0.7000000000000001) -- (4.3,1.0999999999999999);
+\draw[ink!50,densely dotted,line width=.6pt] (4.6000000000000005,1.0999999999999999) -- (5.0,0.75);
+\draw[ink!50,densely dotted,line width=.6pt] (5.300000000000001,0.75) -- (5.6,1.15);
+\draw[ink!30] (3.8,0.20000000000000007) -- (3.8,-0.96);
+\pic[scale=.55] at (3.8,0.55) {balloon=sea!25};
+\draw[ink!30] (4.45,0.6) -- (4.45,-0.69);
+\pic[scale=.55] at (4.45,0.95) {balloon=sea!25};
+\draw[ink!30] (5.15,0.25) -- (5.15,-0.54);
+\pic[scale=.55] at (5.15,0.6) {balloon=sea!25};
+\draw[ink!30] (5.75,0.65) -- (5.75,-0.81);
+\pic[scale=.55] at (5.75,1.0) {balloon=sea!25};
+\draw[ink!45,fill=ink!4] (9.5,-.75) ellipse (1.75 and .5);
+
+\draw[sea,line width=.7pt,fill=sea] (8.3,-0.85) -- ++(0,.18); \draw[sea,line width=.7pt,fill=sea] (8.3,-0.61) circle (.065);
+\draw[sea,line width=.7pt,fill=white] (8.8,-0.55) -- ++(0,.18); \draw[sea,line width=.7pt,fill=white] (8.8,-0.31000000000000005) circle (.065);
+\draw[ink!40,line width=.7pt,fill=white] (9.25,-1.05) -- ++(0,.18); \draw[ink!40,line width=.7pt,fill=white] (9.25,-0.81) circle (.065);
+\draw[sea,line width=.7pt,fill=sea] (9.65,-0.5) -- ++(0,.18); \draw[sea,line width=.7pt,fill=sea] (9.65,-0.26) circle (.065);
+\draw[ink!40,line width=.7pt,fill=white] (10.05,-0.95) -- ++(0,.18); \draw[ink!40,line width=.7pt,fill=white] (10.05,-0.71) circle (.065);
+\draw[sea,line width=.7pt,fill=sea] (10.35,-0.55) -- ++(0,.18); \draw[sea,line width=.7pt,fill=sea] (10.35,-0.31000000000000005) circle (.065);
+\draw[sea,line width=.7pt,fill=white] (10.75,-0.85) -- ++(0,.18); \draw[sea,line width=.7pt,fill=white] (10.75,-0.61) circle (.065);
+\draw[ink!40,line width=.7pt,fill=white] (8.9,-1.1) -- ++(0,.18); \draw[ink!40,line width=.7pt,fill=white] (8.9,-0.8600000000000001) circle (.065);
+\pic[scale=.55] at (8.45,0.7) {balloon=rust!20};
+\pic[scale=.55] at (9.15,1.0) {balloon=rust!20};
+\pic[scale=.55] at (9.85,0.8) {balloon=rust!20};
+\pic[scale=.55] at (10.55,1.05) {balloon=rust!20};
+\draw[ink!50,densely dotted,line width=.6pt] (8.6,.88) -- (9.0,1.12) (9.3,1.12) -- (9.7,.95) (10.0,.95) -- (10.4,1.17);
+\node[lab,align=center,anchor=north] at (0.0,-1.35) {One balloon stays within 50 km\\of a fixed station};
+\node[lab,align=center,anchor=north] at (4.75,-1.35) {Four balloons cover a 500 km region\\with 100 km footprints};
+\node[lab,align=center,anchor=north] at (9.5,-1.35) {Four balloons visit eight sites\\each open 6 h in every 12 h};
+\node[lab,anchor=west,font=\sffamily\tiny,text=ink!80] at (3.75,-2.3) {\tikz\draw[ink!50,densely dotted,line width=.6pt] (0,0)--(.4,0); shared wind measurements};
+\end{tikzpicture}
+\end{document}
