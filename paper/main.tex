@@ -142,24 +142,7 @@ The powered superpressure model, based on BLE \citep{ble}, controls buoyancy by 
 
 \begin{figure}[htbp]
 \centering
-\definecolor{ink}{HTML}{203C59}
-\definecolor{sea}{HTML}{136C75}
-\definecolor{rust}{HTML}{B34A19}
-\begin{tikzpicture}[font=\sffamily\footnotesize,text=ink,>=stealth]
-\fill[sea!6] (0,1.55) rectangle (11,3.1);
-\fill[ink!4] (0,0) rectangle (11,1.55);
-\draw[->,ink] (-.14,0) -- (-.14,3.1) node[midway,above,rotate=90]{Altitude};
-\foreach \x in {0.65,2.65,4.65,6.65,8.65}{
-\draw[->,sea,thick] (\x+1.35,1.98) -- (\x,1.98);
-\draw[->,ink!75,thick] (\x,1.03) -- (\x+1.35,1.03);}
-\draw[ink,dashed] (1.25,0) -- (1.25,3.1);
-\node[below] at (1.25,0) {Station};
-\draw[rust,very thick,->] (4,.32) .. controls (6,.55) and (8,1.04) .. (8,1.55) .. controls (8,2.23) and (6,2.7) .. (4,2.7) -- (1.25,2.7);
-\fill[rust] (4,.32) circle (.065);
-\node[anchor=east] at (3.93,.32) {Start};
-\node[anchor=west,text=rust] at (8.08,1.55) {Wind reversal};
-\node[below] at (6.25,0) {Horizontal position};
-\end{tikzpicture}
+\includegraphics[width=\linewidth]{figures/climb.pdf}
 \caption{A balloon drifts away from the station as it climbs to a wind that carries it back.}
 \label{fig:climb}
 \end{figure}

@@ -1,0 +1,41 @@
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage[T1]{fontenc}\usepackage{times}\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,decorations.pathmorphing,decorations.markings,calc}
+\definecolor{sea}{HTML}{136C75}\definecolor{ink}{HTML}{203C59}\definecolor{rust}{HTML}{B34A19}
+\tikzset{>={Stealth[length=4pt,width=3.2pt]},
+ lab/.style={font=\sffamily\scriptsize,text=ink},
+ wind/.style={->,line width=.6pt,decorate,decoration={snake,amplitude=.7pt,segment length=5pt,post length=4pt}},
+ pics/balloon/.style={code={
+  \begin{scope}[shift={(0,-.33)}]
+  \draw[ink,line width=.35pt] (0,0) -- (0,-.13);
+  \fill[ink] (-.045,-.13) rectangle (.045,-.21);
+  \draw[ink,line width=.5pt,fill=#1] (0,0) .. controls (-.1,.08) and (-.29,.24) .. (-.29,.42) .. controls (-.29,.62) and (-.15,.72) .. (0,.72)
+       .. controls (.15,.72) and (.29,.62) .. (.29,.42) .. controls (.29,.24) and (.1,.08) .. (0,0) -- cycle;
+  \draw[ink!70,line width=.3pt] (0,0) .. controls (-.16,.25) and (-.17,.6) .. (0,.72);
+  \draw[ink!70,line width=.3pt] (0,0) .. controls (.16,.25) and (.17,.6) .. (0,.72);
+  \end{scope}}},
+ pics/balloon/.default=white,
+ mid arrow/.style={postaction={decorate},decoration={markings,mark=at position #1 with {\arrow{>}}}}}
+\begin{document}
+\begin{tikzpicture}[font=\sffamily\footnotesize,text=ink]
+\fill[sea!7] (0.6,0.25) rectangle (13.3,1.9);
+\fill[rust!7] (0.6,1.9) rectangle (13.3,3.55);
+\foreach \x in {3.2,6.2,9.2} \draw[wind,sea] (\x,0.55) -- ++(1.1,0);
+\foreach \x in {4.3,7.3,10.3} \draw[wind,rust] (\x,3.25) -- ++(-1.1,0);
+\node[lab,text=sea,anchor=west] at (11.55,0.55) {Lower winds};
+\node[lab,text=rust,anchor=west] at (11.55,3.25) {Upper winds};
+\draw[->,ink] (0.6,0.25) -- (0.6,3.75) node[lab,above] {Altitude};
+\draw[ink!60] (0.6,0.25) -- (13.3,0.25);
+\draw[ink,dashed] (2.0,0.25) -- (2.0,3.55);
+\fill[ink] (2.0,0.25) ++(-.11,0) -- ++(.22,0) -- ++(-.11,.2) -- cycle;
+\node[lab,below] at (2.0,0.25) {Station};
+\node[lab,below] at (7.2,0.25) {Horizontal position};
+\draw[ink,line width=1.1pt,mid arrow=.3,mid arrow=.62,mid arrow=.9]
+  (5.2,1.05) .. controls (7.6,1.2) and (10.4,1.45) .. (10.6,2.1) .. controls (10.8,2.75) and (8.6,2.8) .. (6.4,2.8) -- (2.3,2.8);
+\pic at (5.2,1.05) {balloon=sea!25};
+\pic at (10.6,2.1) {balloon=white};
+\pic at (2.45,2.8) {balloon=rust!20};
+\node[lab,anchor=north] at (5.2,0.6) {Start};
+\node[lab,anchor=west] at (10.95,2.1) {Wind reversal};
+\end{tikzpicture}
+\end{document}
