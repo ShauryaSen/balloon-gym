@@ -1,4 +1,4 @@
-"""BLE's powered superpressure balloon in the fleet missions (PilotConfig(physics="ble") with Mission): the
+"""The powered superpressure balloon in the fleet missions (physics="powered", stored as "ble"): the
 environment's tracker, its energy metrics and energy-aware settings (energy_weight, soc_floor, start_soc), the
 drift and steer path's energy, a depleted battery and a sunset. Small synthetic winds, short episodes."""
 
@@ -16,7 +16,7 @@ from balloongym.sim import rl
 from balloongym.sim.dynamics import State
 from balloongym.train import FLEET_RL, train_fleet
 
-BLE = ms.PilotConfig(physics="ble", episode_hours=6.0, period_hours=6.0, open_hours=3.0)
+BLE = ms.FleetConfig(physics="powered", episode_hours=6.0, period_hours=6.0, open_hours=3.0)
 
 
 @pytest.fixture(scope="module")
@@ -192,7 +192,7 @@ def test_drift_and_steer_report_their_energy(wind):
     assert set(ms.ENERGY) <= set(out) and out["pump_wh"].shape == (2,)
 
 
-def test_station_keeping_with_bles_balloon_reports_its_pump_energy(wind):
+def test_station_keeping_with_the_powered_balloon_reports_its_pump_energy(wind):
     st = make_task("station_keeping", step_minutes=30, n_moves=8, physics="ble")
     pump = benchmark.evaluate(st, wind, lambda obs: jnp.int32(physics.DOWN), seeds=[0, 1])
     stay = benchmark.evaluate(st, wind, "drift", seeds=[0, 1])
@@ -212,11 +212,11 @@ def test_ppo_trains_on_the_ble_fleet(wind):
 
 def test_unsupported_combinations_are_refused(wind):
     for bad in ({"energy_weight": 1e-4}, {"soc_floor": 0.2}, {"start_soc": 0.5}):
-        with pytest.raises(ValueError, match="physics='ble'"):
+        with pytest.raises(ValueError, match="physics='powered'"):
             ms.Mission("area", **bad).check()
     for bad in ({"energy_weight": -1.0}, {"soc_floor": 1.0}, {"start_soc": 0.0}, {"start_soc": 1.5}):
         with pytest.raises(ValueError):
             ms.Mission("area", cfg=BLE, **bad).check()
-    cfg = ms.PilotConfig(episode_hours=6.0, period_hours=6.0, open_hours=3.0)
-    with pytest.raises(ValueError, match="physics='ble'"):
+    cfg = ms.FleetConfig(episode_hours=6.0, period_hours=6.0, open_hours=3.0)
+    with pytest.raises(ValueError, match="physics='powered'"):
         ms.fly("area", "drift", cfg, wind, ms.draw(0, cfg, wind), soc_floor=0.5)

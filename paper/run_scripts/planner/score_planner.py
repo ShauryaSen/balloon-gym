@@ -5,7 +5,7 @@ balloongym.evaluate (the fleet.fly path), one JSON line per launch.
 
 Task: bg.task("station_keeping") with its defaults (3 min steps, 960 moves, 18 levels from the record, sigma 3.2,
 measured-kernel belief on the 24-h-earlier forecast, reference MPC 12 h horizon replanning every 24 moves = 72 min).
---seeds-per-window N flies only the first N launches of each window (pilot timing only).
+--seeds-per-window N flies only the first N launches of each window (for timing).
 """
 import argparse
 import json
@@ -28,7 +28,7 @@ def main():
     a.add_argument("--controller", action="append", required=True)
     a.add_argument("--out", required=True)
     a.add_argument("--seeds-per-window", type=int, default=0)
-    a.add_argument("--windows", type=int, default=0, help="first N windows only (pilot)")
+    a.add_argument("--windows", type=int, default=0, help="first N windows only")
     a.add_argument("--only-window", type=int, default=-1, help="fly only window i (0-11, January first): one array task")
     x = a.parse_args()
     task = bg.task("station_keeping")

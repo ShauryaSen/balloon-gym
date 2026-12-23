@@ -1,35 +1,12 @@
-"""Train one fleet policy for area coverage or targeted observation on one wind source, pick its checkpoint on 2021
-ERA5, and leave 2022 to scripts/transfer_fleet_eval.py. v2/FLEET_TRANSFER.md describes the experiment.
+"""Train one fleet policy for area coverage or targeted observation on one wind source, choosing its checkpoint on 2021
+ERA5. scripts/transfer_fleet_eval.py scores it on 2022.
 
     python scripts/transfer_fleet_train.py --task area --source limited --seed 1 --out runs/area-limited-s1 \
         --train records/era5_train/*.npz --valid records/era5_val/*.npz
 
-This mirrors scripts/transfer_train.py for the fleet tasks. It uses the same record checks (describe), launch-seed
-panels (panel), manifest and record cycle. Each window rebuilds the 24 h persistence forecast, and the correction
-scale stays fixed at 3.2 m/s. Two things change. The mission is scripts/mission_pilot.py's, with its defaults
-(v2/MISSIONS.md). The learner is PPO with one policy shared by the fleet, using balloongym.sim.rl's network,
-advantages and loss.
-
-The environment, in JAX:
-    launch     mission_pilot.draw(seed): region centre, ring of N balloons, sites and windows, start hour
-               (records.start_hours, as station keeping). Drift and steer fly these same launches.
-    decision   every decide_minutes (60), each balloon picks a climb rate cap * tanh(u), cap = 1.1 km per 3 h.
-               It holds that rate for the block. The balloons fly the block in 3 min Euler steps of the true wind
-               (the simulator's step and clip, the pilot's flight).
-    reward     the block's exact increment of the headline score. Area coverage adds the block's covered
-               cell-samples / (all samples x cells). Targeted observation adds the newly observed slots / all slots.
-               The return of an episode equals the headline.
-    sensing    after each block, every balloon reads truth minus forecast where it is. The fleet shares one ring
-               buffer of the latest `memory` readings.
-    belief     the persistence forecast corrected by the fleet's readings under the measured kernel at sigma 3.2
-               m/s (station_env._column, as station keeping's QR-DQN sees it). Each balloon gets the posterior
-               mean and sd at every level of its column.
-    observation, one row per balloon: altitude, time left, the vector to the region's centre and its length,
-               the vectors to the other balloons, the belief column (mean / 20 m/s, sd / sigma), the latest
-               reading's residual / 10 m/s, then per task:
-                 area     the region's share covered now by the fleet, and by this balloon alone
-                 targets  per site: the vector to it and its length, whether an unseen window is open, the time
-                          to the next unseen opening / period, the time to the open window's close / open_hours
+The learner is balloongym.train.train_fleet, PPO with one policy shared by the fleet, on the reference mission
+(balloongym.missions). Record checks, launch seeds and the cycle through the training windows are
+scripts/transfer_train.py's. Each window rebuilds its 24 h persistence forecast.
 """
 
 from __future__ import annotations

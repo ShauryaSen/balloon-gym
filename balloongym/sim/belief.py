@@ -1,6 +1,6 @@
-"""The belief over the wind: the GP prior around the forecast, readings that condition it, and drawing winds
+"""The wind estimate: a Gaussian process around the forecast, conditioned on the balloons' wind measurements
 
-One kernel serves both the forecast's error and the belief, so the belief is calibrated by construction:
+The kernel, which also draws the synthetic forecast errors, is
     k(x, x') = sigma^2 * Matern52(place and altitude) * Matern32(time)
 Place is the point on the globe in 3D, in km, so distances never break at the date line or the poles.
 
@@ -182,7 +182,7 @@ def _mean_at(mean: WindField, readings: Readings) -> jax.Array:
 
 
 class Truth(NamedTuple):
-    """The true wind as a belief: what hindsight plans on. Draws and readings mean nothing to it"""
+    """The true wind as a belief, for planning with perfect information. It ignores draws and readings"""
 
     field: WindField
 
@@ -209,35 +209,12 @@ class GPBelief(NamedTuple):
         return grid._replace(uv=_conditioned(self.config, fields, at_readings, grid, readings))
 
 
-class Nested(NamedTuple):
-    """A belief whose n draws are the first n of one pool of `pool` draws, rather than n drawn fresh.
-
-    With fresh draws, the N = 1, 4 and 16 arms differ in two ways at once: how many winds the plan was
-    averaged over, and which winds those happened to be. A run of four winds can be lucky and a run of one
-    unlucky, and at 32 seeds that luck is the same size as the effect being looked for. Taking the arms as
-    nested subsets of one pool makes the draws shared, so the only difference left between the arms is how
-    many of them the plan saw.
-
-    The price is that every arm costs what the largest one costs: the pool is drawn in full even for N = 1.
-    That is why it is a separate, small arm of the sweep rather than how every cell is run.
-    """
-
-    belief: Any
-    pool: int
-
-    def winds(self, key: jax.Array, n: int, readings: Readings) -> WindField:
-        if n == 0:
-            return self.belief.winds(key, 0, readings)
-        drawn = self.belief.winds(key, self.pool, readings)
-        return drawn._replace(uv=drawn.uv[:n])
-
-
-# --- a belief with the measured K (2026-11-18) ------------------------------------------------------------------
+# --- a belief with a measured kernel -----------------------------------------------------------------------------
 
 
 class MeasuredKernel(NamedTuple):
-    """The forecast error's correlation measured on eight weeks (scripts/fit_measured_kernel.py,
-    docs/error-covariance-2026-11-18.md): a Matern of smoothness nu sideways, with its own length east and north;
+    """The forecast error's correlation measured on eight weeks of ERA5
+    (scripts/fit_measured_kernel.py): a Matern of smoothness nu sideways, with its own length east and north;
     the measured level-by-level matrix in altitude, read between levels by straight-line weights; a Matern 3/2
     in time. Each part is a valid kernel, so their product is"""
 
@@ -273,8 +250,7 @@ def _level_weights(levels_km: jax.Array, z: jax.Array) -> jax.Array:
 
 
 def _flat_km(lat: jax.Array, lon: jax.Array) -> tuple[jax.Array, jax.Array]:
-    """km east and north on a flat map about the equator: the launch band is within 10 degrees of it (assumed
-    adequate, as in balloon_sim.degrade)"""
+    """km east and north on a flat map about the equator: launches are within 10 degrees of it"""
     radius_km = EARTH_RADIUS_M / 1000.0
     return radius_km * jnp.radians(lon), radius_km * jnp.radians(lat)
 
@@ -288,7 +264,7 @@ def _measured_sideways(kernel: MeasuredKernel, lat1, lon1, lat2, lon2) -> jax.Ar
 
 
 class KernelBelief(NamedTuple):
-    """The forecast corrected by the readings, with either the kernel assumed so far or the measured one: the
+    """The forecast corrected by the readings, with either the BeliefConfig kernel or the measured one: the
     posterior mean F(x) + k(x, X) K^-1 (y - F(X)), and nothing else (MPC plans on the mean; n must be 0).
 
     The two kernels share everything else, so a difference between them is the kernel's:
@@ -308,7 +284,7 @@ class KernelBelief(NamedTuple):
     thin: int = 6
     reading_noise: float = 0.5
     window_hours: float = 14.0
-    frame_hours: float = 1.0  # the record's frame spacing: the tropical record is hourly
+    frame_hours: float = 1.0  # frame spacing used to size the corrected window; coarser records correct a longer one
 
     def _thinned(self, readings: Readings) -> Readings:
         t = self.thin
@@ -351,7 +327,7 @@ class KernelBelief(NamedTuple):
         alpha = jax.scipy.linalg.cho_solve((factor, True), residual)  # (R, 2)
 
         step = grid.hours[1] - grid.hours[0]
-        width = int(round(self.window_hours / self.frame_hours)) + 1
+        width = min(round(self.window_hours / self.frame_hours) + 1, grid.hours.shape[0])
         now = jnp.max(jnp.where(real, r.hours, grid.hours[0]))
         first = jnp.clip(jnp.floor((now - grid.hours[0]) / step).astype(int), 0, grid.hours.shape[0] - width)
         hours = jax.lax.dynamic_slice(grid.hours, (first,), (width,))

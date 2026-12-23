@@ -16,7 +16,7 @@ it, and every launch must start inside the month. Month m (1 to 12) flies seeds
 the seed and the record. The manifest is checked against the records before anything flies, and nothing about a
 launch depends on the policy.
 
-Policies are setup C's (3 layers of 256, the July 2021 models and any trained the same way). --coast also flies
+Policies have the published QR-DQN network (balloongym.train.SETUP_C, two hidden layers of 256). --coast also flies
 "coast", which never changes altitude. The flight is compiled once: the weights, the month's wind (held at its last
 frame up to the longest record's length) and its forecast-error size are inputs.
 """
@@ -34,15 +34,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from balloongym import records  # noqa: E402
-from balloongym import wind as winds  # noqa: E402
-from balloongym.env import StationEnv, missions_for  # noqa: E402
-from balloongym.sim import qrdqn, station_env  # noqa: E402
-from balloongym.tasks import make_task  # noqa: E402
-from scripts.evaluate import load_params  # noqa: E402
+from balloongym import policies as saved
+from balloongym import records
+from balloongym import wind as winds
+from balloongym.env import StationEnv, missions_for
+from balloongym.sim import qrdqn, station_env
+from balloongym.tasks import make_task
+from balloongym.train import SETUP_C as CONFIG
 
 TASK = make_task("station_keeping", starts="spread")
-CONFIG = qrdqn.QRConfig(layers=3, hidden=256, learning_rate=5e-5)
 YEAR = 2022
 LAUNCHES_PER_MONTH = 32
 
@@ -128,9 +128,9 @@ def _shapes(params) -> list:
 
 
 def load_policy(path: str, template: list) -> list:
-    params = load_params(path)[0]
+    params = saved.load_policy(path)
     _need(isinstance(params, list) and _shapes(params) == _shapes(template),
-          f"{path}: not a setup C policy for this many levels (want weight and bias shapes {_shapes(template)})")
+          f"{path}: not a policy of the published QR-DQN network for this many levels (want shapes {_shapes(template)})")
     return [tuple(jnp.asarray(x, jnp.float32) for x in layer) for layer in params]
 
 
@@ -156,7 +156,6 @@ def make_scorer(config: station_env.EnvConfig):
 
 def run(manifest_path: str, policies: dict[str, str], out: str, coast: bool = False, log=print, *, sigma_ms=3.2) -> dict:
     """Fly every policy on every month's launches and write the rows to `out`. Returns counts, compilations included"""
-    # None is reserved for regression checks against the original per-record benchmark.
     _need(sigma_ms is None or (np.isfinite(sigma_ms) and sigma_ms > 0), "invalid forecast scale")
     _need(policies or coast, "give a --policy or --coast")
     _need(not (coast and "coast" in policies), "--coast already names a row 'coast'")
@@ -181,7 +180,8 @@ def run(manifest_path: str, policies: dict[str, str], out: str, coast: bool = Fa
             env = StationEnv.build(TASK, wind)
             launches = missions_for(TASK, wind, seg["launch_seeds"])
             start_hours = np.asarray(launches.start.hours, float)
-            _need(np.allclose(start_hours, seg["start_hours"], atol=1e-3, rtol=0), f"{seg['file']}: missions_for starts differ from the manifest")
+            _need(np.allclose(start_hours, seg["start_hours"], atol=1e-3, rtol=0),
+                  f"{seg['file']}: missions_for starts differ from the manifest")
             if score is None:
                 score, compiled = make_scorer(env.config)
             truth, forecast = (pad_time(x, frames, step) for x in wind)
@@ -214,7 +214,7 @@ def run(manifest_path: str, policies: dict[str, str], out: str, coast: bool = Fa
 def main(argv: list[str] | None = None) -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("--manifest", required=True, help="the monthly records and their launches (JSON)")
-    ask.add_argument("--policy", action="append", default=[], metavar="NAME=PATH", help="params_best.npz of a setup C policy; repeatable")
+    ask.add_argument("--policy", action="append", default=[], metavar="NAME=PATH", help="params_best.npz of a QR-DQN policy; repeatable")
     ask.add_argument("--coast", action="store_true", help="also fly 'coast', which never changes altitude")
     ask.add_argument("--sigma-ms", type=float, default=3.2, help="fixed training-time scale in m/s")
     ask.add_argument("--out", required=True, help="JSONL, one line per policy and launch")

@@ -7,7 +7,7 @@ import jax
 import numpy as np
 import pytest
 
-from balloongym import benchmark, records
+from balloongym import benchmark, policies, records
 from balloongym import wind as winds
 from balloongym.sim import qrdqn, station_env
 from scripts import transfer_eval as te
@@ -40,7 +40,7 @@ def folder(tmp_path_factory):
     (folder / "manifest.json").write_text(json.dumps(manifest))
     for seed in (0, 1):
         params = qrdqn.init_params(jax.random.key(seed), station_env.obs_size(18), te.CONFIG)
-        np.savez(folder / f"p{seed}.npz", **{f"{i}_{j}": np.asarray(x) for i, layer in enumerate(params) for j, x in enumerate(layer)})
+        policies.save_policy(folder / f"p{seed}.npz", params)
     return folder
 
 
@@ -62,7 +62,7 @@ def test_months_and_policies_share_one_compilation_and_match_the_benchmark(folde
 
     # February is shorter than January, so it flew padded: the same scores as the existing evaluator on the record as it is
     wind = winds.load(str(folder / "m2.npz"))
-    params = te.load_params(str(folder / "p0.npz"))[0]
+    params = policies.load_policy(folder / "p0.npz")
     alone = benchmark.evaluate(te.TASK, wind, "qrdqn", seeds=te.month_seeds(2), params=params, qr_config=te.CONFIG)
     ticks = np.array([by["a", s]["ticks"] for s in te.month_seeds(2)])
     assert np.abs(ticks - np.rint(alone["value"] * 960)).max() <= 1
@@ -125,6 +125,6 @@ def test_a_record_of_another_month_is_refused(folder):
 
 def test_wrong_network_is_refused(folder):
     params = qrdqn.init_params(jax.random.key(0), station_env.obs_size(18), qrdqn.QRConfig(layers=3, hidden=32))
-    np.savez(folder / "small.npz", **{f"{i}_{j}": np.asarray(x) for i, layer in enumerate(params) for j, x in enumerate(layer)})
-    with pytest.raises(ValueError, match="setup C"):
+    policies.save_policy(folder / "small.npz", params)
+    with pytest.raises(ValueError, match="not a policy of the published QR-DQN network"):
         te.run(str(folder / "manifest.json"), {"small": str(folder / "small.npz")}, str(folder / "small.jsonl"))

@@ -1,25 +1,18 @@
-"""The fleet and the two new objectives (decisions 47 and 48)
-
-The first tests pin a fleet of one to the single-balloon code on the two objectives that code already flies:
-if they agree, a fleet row can be read beside the rows of every sweep before it. The rest check that each new
-objective rewards what it says it does, on records simple enough that the right answer is known.
-"""
+"""The fleet: each objective rewards what it says it does, and the controllers plan, remember and replan as they say"""
 
 import dataclasses
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from balloongym.sim import fleet
-from balloongym.sim.belief import GPBelief, forecast
-from balloongym.sim.cells import ARMS, cells
-from balloongym.sim.config import BalloonConfig, BeliefConfig, ExperimentConfig, PlannerConfig, TaskConfig
-from balloongym.sim.controllers import fixed_plan, hindsight, mpc
-from balloongym.sim.dynamics import State
-from balloongym.sim.episode import fly
-from balloongym.sim.results import one_arm
-from balloongym.sim.wind import WindField
+from balloongym.sim.belief import GPBelief, forecast, read
+from balloongym.sim.config import BalloonConfig, BeliefConfig, PlannerConfig, TaskConfig
+from balloongym.sim.dynamics import State, distance_km
+from balloongym.sim.wind import WindField, wind_at
+from tests.sim.test_planner import east_low_west_high
 
 HOURS = jnp.arange(0.0, 160.0, 6.0)
 ALTITUDE = jnp.array([15.0, 17.5, 20.0])
@@ -45,51 +38,10 @@ def a_task(objective: str = "reach", n_agents: int = 1, **more) -> TaskConfig:
                       objective=objective, n_agents=n_agents, distance_km=1400.0, **more)
 
 
-def _both(controller_name: str, objective: str):
-    """One flight by the single-balloon code and the same flight by a fleet of one"""
-    truth, balloon, n_moves = a_record(), BalloonConfig(), 8
-    config = a_task(objective)
-    mission, task = fleet.draw_mission(config, jax.random.key(1), truth)
-    believed = GPBelief(BELIEF, forecast(BELIEF, jax.random.key(2), truth))
-    away = objective == "escape"
-    radius = 0.0 if away else config.arrival_km
-    aim = (task.start.lat, task.start.lon) if away else (task.goal_lat, task.goal_lon)
-    if controller_name == "hindsight":
-        one = hindsight(balloon, SMALL, truth, *aim, n_moves, radius, away)
-        many = fleet.hindsight(balloon, SMALL, truth, objective, mission, n_moves, config.arrival_km)
-    elif controller_name == "fixed_plan":
-        one = fixed_plan(balloon, SMALL, believed, *aim, n_moves, 0, radius, away)
-        many = fleet.fixed_plan(balloon, SMALL, believed, objective, mission, n_moves, 0, config.arrival_km)
-    else:
-        one = mpc(balloon, SMALL, believed, *aim, 0, n_moves, radius, away=away)
-        many = fleet.mpc(balloon, SMALL, believed, objective, mission, 0, n_moves, config.arrival_km)
-    key = jax.random.key(3)
-    single = fly(balloon, one, truth, task.start, task.goal_lat, task.goal_lon, n_moves, key, radius, away)
-    together = fleet.fly(balloon, many, truth, mission, objective, n_moves, key, config.arrival_km)
-    return single, together
-
-
-def test_a_fleet_of_one_is_the_single_balloon_on_reach():
-    for name in ("hindsight", "fixed_plan", "mpc"):
-        single, together = _both(name, "reach")
-        np.testing.assert_allclose(together.climbs_km[0], single.climbs_km, atol=1e-4, err_msg=name)
-        np.testing.assert_allclose(float(together.cost_km), float(single.cost_km), rtol=1e-5, err_msg=name)
-        assert bool(together.complete) == bool(single.arrived), name
-
-
-def test_a_fleet_of_one_is_the_single_balloon_on_escape():
-    for name in ("hindsight", "fixed_plan", "mpc"):
-        single, together = _both(name, "escape")
-        np.testing.assert_allclose(together.climbs_km[0], single.climbs_km, atol=1e-4, err_msg=name)
-        np.testing.assert_allclose(float(together.cost_km), float(single.cost_km), rtol=1e-5, err_msg=name)
-        np.testing.assert_allclose(float(together.farthest_km), float(single.farthest_km), rtol=1e-5, err_msg=name)
-
-
 def test_the_ring_and_the_chain():
     """Balloon 0 on the start, the others spread_km out; stops spaced along the flow, which here is east"""
     truth = a_record()
     mission, task = fleet.draw_mission(a_task("targets", 4), jax.random.key(0), truth)
-    from balloongym.sim.dynamics import distance_km
     out = distance_km(mission.starts.lat, mission.starts.lon, task.start.lat, task.start.lon)
     np.testing.assert_allclose(np.asarray(out), [0.0, 150.0, 150.0, 150.0], atol=0.5)
     assert mission.targets_lat.shape == (3,)
@@ -157,20 +109,6 @@ def test_a_fleet_shares_its_readings_and_flies_every_balloon():
     assert flight.visited.lat.shape == (3, 4)
 
 
-def test_the_arms_and_the_reader_keep_fleets_apart():
-    experiment = ExperimentConfig(seeds=(0, 1))
-    fleet_cells = ARMS["fleet"](experiment, 50, 3.2)
-    assert {c.objective for c in fleet_cells} == {"reach", "escape", "station", "targets"}
-    assert {c.n_agents for c in fleet_cells} == set(experiment.fleet_sizes)
-    assert len(fleet_cells) == len(set(fleet_cells)) == 4 * len(experiment.fleet_sizes) * 2 * (1 + 6 * 3)
-    assert all(c.n_agents == 1 for c in ARMS["station"](experiment, 50, 3.2) + ARMS["main"](experiment, 50, 3.2))
-    everything = cells(experiment, 50, 3.2)
-    assert len(everything) == len(set(everything))
-    rows = [{"controller": "mpc", "objective": "reach", "goal_km": 2000.0, "task.n_moves": 50},
-            {"controller": "mpc", "objective": "reach", "goal_km": 2000.0, "task.n_moves": 50, "n_agents": 4}]
-    assert one_arm(rows) == rows[:1] and one_arm(rows, n_agents=4) == rows[1:]
-
-
 def test_between_replans_the_fleet_flies_on_along_its_last_plan():
     """With replan_every = 3, a move that is not a multiple of 3 solves nothing: its climb is the first of the
     plan carried in memory, and the memory shifts along by one"""
@@ -192,3 +130,51 @@ def test_coast_never_climbs():
     mission, _ = fleet.draw_mission(a_task("station"), jax.random.key(1), truth)
     flight = fleet.fly(BalloonConfig(), fleet.coast(mission), truth, mission, "station", 6, jax.random.key(2), 200.0)
     assert jnp.allclose(flight.climbs_km, 0.0) and jnp.allclose(flight.visited.altitude_km, mission.starts.altitude_km[:, None])
+
+
+MOVES = 8
+CLOSE = PlannerConfig(horizon=MOVES, candidates=30, iterations=50)
+EASTWARD = fleet.Mission(State(jnp.array([30.0]), jnp.array([150.0]), jnp.array([17.5]), jnp.array([0.0])), jnp.array([30.0]), jnp.array([156.0]))
+"""One balloon with its goal about 580 km east"""
+
+
+def _reach(controller, truth):
+    return fleet.fly(BalloonConfig(), controller, truth, EASTWARD, "reach", MOVES, jax.random.key(0), 0.0)
+
+
+@pytest.mark.parametrize("name", ["fixed_plan", "mpc"])
+def test_with_a_perfect_forecast_every_planner_does_as_well_as_hindsight(name):
+    truth, balloon = east_low_west_high(), BalloonConfig()
+    best = _reach(fleet.hindsight(balloon, CLOSE, truth, "reach", EASTWARD, MOVES, 0.0), truth)
+    belief = GPBelief(BELIEF, truth)
+    controller = (fleet.fixed_plan(balloon, CLOSE, belief, "reach", EASTWARD, MOVES, 0, 0.0) if name == "fixed_plan"
+                  else fleet.mpc(balloon, CLOSE, belief, "reach", EASTWARD, 0, MOVES, 0.0))
+    flight = _reach(controller, truth)
+    assert best.final_km < 1.0 and flight.final_km < 1.0
+    np.testing.assert_allclose(float(flight.cost_km), float(best.cost_km), rtol=0.10)  # the optimiser's own slack
+
+
+def test_mpc_flies_the_first_climb_and_keeps_the_rest():
+    controller = fleet.mpc(BalloonConfig(), CLOSE, GPBelief(BELIEF, east_low_west_high()), "reach", EASTWARD, 0, MOVES, 0.0)
+    memory = controller.begin(jax.random.key(1), EASTWARD.starts)
+    climb, kept = controller.act(memory, jax.random.key(2), EASTWARD.starts, jnp.array(0), jnp.zeros((1, 2)))
+    assert kept.previous.shape == (1, MOVES) and kept.previous[0, -1] == 0.0  # shifted by one, coast at the end
+    assert int(kept.readings.count) == 1
+    assert climb[0] < 0  # sinks first, toward the eastward wind
+
+
+def test_mpc_learns_the_wind_it_reads():
+    """A forecast wrong everywhere by a constant: the readings bring the estimate at the balloon to the truth. The start
+    sits on a grid node, where the estimate is exact"""
+    hours, altitude, lat, lon = jnp.array([0.0, 100.0]), jnp.array([15.0, 17.5, 20.0]), jnp.array([0.0, 30.0, 70.0]), jnp.array([100.0, 150.0, 200.0])
+    uv = jnp.zeros((2, 3, 3, 3, 2)).at[:, 0, ..., 0].set(15.0).at[:, 2, ..., 0].set(-15.0)
+    truth = WindField(hours, altitude, lat, lon, uv)
+    wrong = GPBelief(BeliefConfig(sigma=6.0), truth._replace(uv=truth.uv + jnp.array([20.0, 0.0])))
+    controller = fleet.mpc(BalloonConfig(), CLOSE, wrong, "reach", EASTWARD, 0, MOVES, 0.0)
+    start = jax.tree.map(lambda a: a[0], EASTWARD.starts)
+    memory = controller.begin(jax.random.key(0), EASTWARD.starts)
+    for move in range(2):
+        _, memory = controller.act(memory, jax.random.key(move), EASTWARD.starts, jnp.array(move), read(truth, start)[None])
+    believed = wrong.winds(jax.random.key(9), 0, memory.readings)
+    at_balloon = wind_at(believed._replace(uv=believed.uv[0]), start.lat, start.lon, start.altitude_km, start.hours)
+    assert jnp.allclose(at_balloon, read(truth, start), atol=0.1)

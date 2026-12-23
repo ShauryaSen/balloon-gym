@@ -1,4 +1,4 @@
-"""ferr1: the stored-error forecast, shared by ferr_train.py and ferr_eval.py (scripts/ferr_errors.py draws the fields)"""
+"""The stored-error forecast, shared by ferr_train.py and ferr_eval.py (scripts/ferr_errors.py draws the fields)"""
 import hashlib
 import json
 from pathlib import Path

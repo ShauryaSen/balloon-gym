@@ -10,8 +10,8 @@ shaped (time, level, lat, lon), hours, altitude_km, latitude, longitude, and opt
 balloongym.wind.from_arrays reads them). Chunk i should be a fixed function of i, so a run is reproducible.
 `synthetic_generator()` is one built on the synthetic field, for tests and for trying the interface.
 
-A chunk is a stretch of weather, global or regional, long enough for an episode (2 days for station keeping,
-6.25 days for the others, plus a day of history for the persistence forecast). Many episodes fly in one chunk,
+A chunk is a stretch of weather, global or regional, long enough for an episode (2 days on the benchmark
+missions, plus a day of history for the persistence forecast and 12 h after). Many episodes fly in one chunk,
 each from its own launch place and time, so a generator is asked for a chunk every `every` episodes, not every
 episode; as long as generating one chunk takes less time than flying `every` episodes, the environment never
 waits.

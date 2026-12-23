@@ -1,5 +1,6 @@
-"""Every example runs as a new user would run it, on synthetic wind."""
+"""Every example and every README/docs Python code block runs as a new user would run it, on synthetic wind."""
 
+import re
 import runpy
 from pathlib import Path
 
@@ -7,7 +8,20 @@ import pytest
 
 pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
 
-EXAMPLES = sorted((Path(__file__).resolve().parents[1] / "examples").glob("*.py"))
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+
+
+def _python_blocks(path: Path) -> list[str]:
+    return re.findall(r"```python\n(.*?)```", path.read_text(), flags=re.DOTALL)
+
+
+DOC_CASES = [
+    pytest.param(doc, i, code, id=f"{doc.stem}-block{i}")
+    for doc in DOCS
+    for i, code in enumerate(_python_blocks(doc), start=1)
+]
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
@@ -17,10 +31,7 @@ def test_example_runs(path, tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out.strip()
 
 
-def test_readme_snippet_runs(capsys):
-    """The README's 25 lines, all but the line that needs the 2022 records"""
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-    code = readme.split("## In 25 lines", 1)[1].split("```python", 1)[1].split("```", 1)[0]
-    assert len(code.strip().splitlines()) <= 25
-    exec("\n".join(line for line in code.splitlines() if "evaluate_split" not in line), {})
-    assert "mean" in capsys.readouterr().out
+@pytest.mark.parametrize("doc,index,code", DOC_CASES)
+def test_doc_python_blocks_run(doc, index, code, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    exec(code, {})

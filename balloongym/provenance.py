@@ -1,33 +1,30 @@
-"""Provenance: every score carries the configuration it was flown under and what is needed to replay it.
+"""Provenance: what a score was flown under, and what is needed to replay it.
 
     import balloongym as bg
-    out = bg.evaluate_config(bg.reference("station_keeping"), "drift", records="records/era5_test_coarse", out="drift.json")
-    out["results"]       # evaluate_split's per-launch arrays, unchanged
+    out = bg.evaluate_config(bg.reference("station_keeping"), "drift", out="drift.json")
+    out["results"]       # evaluate_split's per-launch arrays
     out["provenance"]    # what was flown, also written to drift.json; bg.Config.load("drift.json") replays it
 
-bg.evaluate and bg.evaluate_split write the same file when given out= (their return values are unchanged).
-A provenance holds:
+bg.evaluate and bg.evaluate_split write the same file when given out=. It holds:
 
-    config       the resolved configuration of the run (Config.resolve): settings by category, evaluation, the
-                 changes from the mission's reference
-    label        "reference" or "custom": custom when any evaluation condition differs, including weather that is
-                 not the split's own records or a subset of the split's launches
+    config       the resolved configuration (Config.resolve): settings by category, evaluation, the changes from the
+                 mission's reference
+    label        "reference" or "custom": custom when any evaluation condition differs, including other weather than
+                 the split's own records or only some of its launches
     records      each record flown: file name, its hour-0 time, sha256 of the file (a wind passed in memory: of its
                  arrays)
-    seeds        the launch seeds, which fix launch, start time, forecast error and flight for every controller
+    seeds        the launch seeds, which fix each launch for every controller
     controller   its name, its version (yours, controller_version=; the package's for a built-in), the sha256 of
-                 its params, and any other controller settings given; kept apart from the evaluation conditions
+                 its params and any other settings given; not an evaluation condition
     launches     per launch: seed, record, start hour and UTC time, each balloon's start (lat, lon, altitude), the
                  station, goals or region centre and sites, and every per-launch result (score, value, ...)
+    notes        why a run is custom, where its settings alone do not say
 
-RECORD_SHA256 lists the published records' hashes. A listed record whose file hashes differently makes the run
-custom. It is empty until the split records are published, so until then the label trusts the records folder,
-except where a record contradicts its window (record_mismatch): its own start_time is not the window's, its declared
-source is not ERA5, or it carries a forecast other than the reference's (24 h persistence of its own truth, which
-the published records leave to wind.load). Any of these makes the run custom, with the reason in "notes".
+A split's record counts as the reference weather when it says so itself (an ERA5 source and its window's start
+time), carries no forecast but the reference's, the wind 24 h earlier, and its file is the published one
+(splits.RECORD_SHA256).
 
-A controller that reads the true wind (PRIVILEGED: mpc_truth, hindsight) is a privileged diagnostic, not a
-comparison under the reference's information: its run is custom and its controller entry says "privileged".
+A controller that reads the true wind (PRIVILEGED) is a diagnostic, so its run is custom.
 """
 
 from __future__ import annotations
@@ -42,22 +39,15 @@ import numpy as np
 
 from balloongym import missions, splits
 from balloongym.config import WEATHER, Config, _plain
+from balloongym.env import draw_mission_for
+from balloongym.splits import sha256_file
 from balloongym.tasks import Task
-from balloongym.wind import Wind
+from balloongym.wind import Wind, persistence
 
 FORMAT = "balloongym.provenance"
-RECORD_SHA256: dict[str, str] = {}  # file name -> sha256 of the published record
-REFERENCE_SOURCE = "ERA5"  # a record that declares a source must name this one to count as the split's own
+REFERENCE_SOURCE = "ERA5"  # what the source entry of a split's record names
 REFERENCE_FORECAST_LAG_HOURS = 24.0  # the reference forecast: the truth this many hours earlier (wind.persistence)
 PRIVILEGED = {"mpc_truth": "plans on the true wind", "hindsight": "plans on the true wind for the whole flight"}
-
-
-def sha256_file(path: str | Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def sha256_arrays(tree) -> str:
@@ -87,8 +77,6 @@ def _record_source(path: str | Path) -> str | None:
 
 def forecast_kind(wind: Wind) -> str:
     """The forecast's kind: "persistence24", the reference's (the truth 24 h earlier, wind.persistence), else "other"."""
-    from balloongym.wind import persistence
-
     reference = persistence(wind.truth, REFERENCE_FORECAST_LAG_HOURS)
     a, b = np.asarray(wind.earlier.uv), np.asarray(reference.uv)
     same = a.shape == b.shape and all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in
@@ -100,10 +88,14 @@ def record_mismatch(info: dict, start: dt.datetime | None) -> list[str]:
     """Why a split record is not the window's reference weather, from what the record itself says (empty: nothing)"""
     out = []
     own = info.get("record_start_time")
-    if own is not None and start is not None and dt.datetime.fromisoformat(own) != start:
+    if own is None:
+        out.append(f"{info['file']} does not say when it starts (no start_time)")
+    elif start is not None and dt.datetime.fromisoformat(own) != start:
         out.append(f"{info['file']} starts at {own}, its window at {start.isoformat()}")
     source = info.get("source")
-    if source is not None and REFERENCE_SOURCE.lower() not in source.lower():
+    if source is None:
+        out.append(f"{info['file']} does not name its source (no source)")
+    elif REFERENCE_SOURCE.lower() not in source.lower():
         out.append(f"{info['file']} declares source {source!r}, not {REFERENCE_SOURCE}")
     if info.get("forecast") not in (None, "persistence24"):
         out.append(f"{info['file']} carries a forecast other than 24 h persistence of its truth")
@@ -117,8 +109,6 @@ def _balloons(lat, lon, altitude_km) -> list[dict]:
 
 def launch_rows(task: Task | missions.Mission, wind: Wind, seeds) -> list[dict]:
     """Each seed's launch as every controller flies it: start hour, balloons, and the station, goals or region"""
-    from balloongym.env import draw_mission_for
-
     rows = []
     for seed in seeds:
         if isinstance(task, missions.Mission):
@@ -153,9 +143,12 @@ def piece(task: Task | missions.Mission, wind: Wind, seeds, results: dict, recor
         info = {"file": None, "sha256": sha256_arrays(wind), "kind": "arrays"}
     info["start_time"] = start.isoformat() if start else None
     info["forecast"] = forecast_kind(wind)
+    holder = task.cfg if isinstance(task, missions.Mission) else task
+    if holder.physics == "ble":
+        info["day_of_year"] = holder.sun_day  # the sun the powered balloon flew under
     if record is not None:
         info["mismatch"] = record_mismatch(info, start)
-    declared = (task.cfg if isinstance(task, missions.Mission) else task).record_utc
+    declared = holder.record_utc
     if declared and start is not None and dt.datetime.fromisoformat(declared) != start:
         info["timing"] = (f"record_utc {declared} is not this record's hour 0 ({start.isoformat()}): launch_utc was "
                           "placed against the configuration's hour 0, not the record's")
@@ -205,7 +198,7 @@ def make(task: Task | missions.Mission | Config, controller, pieces: list[dict],
         base, notes = None, [str(e)]
     seeds = [row["seed"] for p in pieces for row in p["launches"]]
     altered = [p["record"]["file"] for p in pieces
-               if p["record"]["file"] in RECORD_SHA256 and RECORD_SHA256[p["record"]["file"]] != p["record"]["sha256"]]
+               if p["record"]["file"] in splits.RECORD_SHA256 and splits.RECORD_SHA256[p["record"]["file"]] != p["record"]["sha256"]]
     if altered:
         notes.append(f"records differ from the published ones: {', '.join(altered)}")
     mismatched = [reason for p in pieces for reason in p["record"].get("mismatch", [])]
@@ -242,28 +235,27 @@ def read(path: str | Path) -> dict:
 
 
 def evaluate_config(cfg: Config, controller, records=None, wind: Wind | None = None, out=None, controller_version: str | None = None,
-                    **kwargs) -> dict:
-    """Fly `controller` under `cfg`: on its split's records (records=, the folder; cfg's seeds a subset of the
-    split's) or on one wind (wind=, cfg's seeds or the first 32). {"results": per-launch arrays as evaluate_split
-    or evaluate gives them, "provenance": the run's provenance, written to `out` if given}"""
+                    **settings) -> dict:
+    """Fly `controller` under `cfg`, on its split (records= as evaluate_split's; cfg's seeds may be some of the split's)
+    or on one wind (wind=, cfg's seeds or the first 32). `settings` are evaluate's params, repeat and the rest. Returns
+    {"results": per-launch arrays, "provenance": the run's provenance, written to `out` if given}"""
     from balloongym import benchmark
 
-    if (records is None) == (wind is None):
-        raise ValueError("give records= (the folder holding the split's records) or wind=, not both")
-    task = cfg.build()
-    params = kwargs.get("params")
-    extra = {k: v for k, v in kwargs.items() if k not in ("params", "log")}
-    seeds = cfg.evaluation.get("seeds")
-    if records is not None:
+    if records is not None and wind is not None:
+        raise ValueError("give records= or wind=, not both")
+    task, seeds = cfg.build(), cfg.evaluation.get("seeds")
+    if wind is None:
         if cfg.evaluation.get("split") is None:
             raise ValueError("this configuration names no split: set split= or fly it with wind=")
         split = subset(cfg.evaluation["split"], seeds)
-        results, pieces = benchmark._evaluate_windows(task, controller, split, records, keep=True, **kwargs)
-        prov = make(cfg, controller, pieces, list(split.windows), params, controller_version, **extra)
+        results, pieces = benchmark._evaluate_windows(task, controller, split, records, keep=True, **settings)
+        windows = list(split.windows)
     else:
         seeds = tuple(range(32)) if seeds is None else seeds
-        results = benchmark.evaluate(task, wind, controller, seeds=seeds, **kwargs)
-        prov = make(cfg, controller, [piece(task, wind, seeds, results)], None, params, controller_version, **extra)
+        results = benchmark.evaluate(task, wind, controller, seeds=seeds, **settings)
+        pieces, windows = [piece(task, wind, seeds, results)], None
+    given = {k: v for k, v in settings.items() if k not in ("params", "log")}
+    prov = make(cfg, controller, pieces, windows, settings.get("params"), controller_version, **given)
     if out is not None:
         write(out, prov)
     return {"results": results, "provenance": prov}
@@ -279,4 +271,4 @@ def subset(split: str | splits.Split, seeds=None) -> splits.Split:
     if outside:
         raise ValueError(f"seeds {sorted(outside)[:5]} are not launches of {split.name}")
     windows = tuple(splits.Window(w.start, tuple(s for s in w.seeds if s in keep)) for w in split.windows)
-    return splits.Split(f"{split.name}-subset", tuple(w for w in windows if w.seeds))
+    return splits.Split(f"{split.name}-subset", tuple(w for w in windows if w.seeds), split.folder)

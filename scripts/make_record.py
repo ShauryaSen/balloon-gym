@@ -1,6 +1,6 @@
 """Build a month's two ERA5 records (balloongym.era5) into the records directory.
 
-    python scripts/make_record.py --month 2021-07              # into $BALLOONGYM_RECORDS (else ~/balloon-records)
+    python scripts/make_record.py --month 2021-07              # into $BALLOONGYM_RECORDS (else ~/.cache/balloongym)
     python scripts/make_record.py --month all                  # every month the splits use (balloongym.records.PERIODS)
     python scripts/make_record.py --check                      # summarise every record the benchmark needs
 

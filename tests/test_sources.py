@@ -9,14 +9,12 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-import balloongym
 from balloongym import benchmark, kernels, sources
 from balloongym import wind as winds
 from balloongym.env import MEASURED_KERNEL, station_config
-from balloongym.sim import wind as sim_wind
 from balloongym.tasks import make_task
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"  # the repo's own fitting scripts
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 @pytest.fixture(autouse=True)
@@ -34,13 +32,8 @@ def _save(w: winds.Wind, path, forecast=True) -> None:
 
 
 def _script(name: str):
-    """One of the repo's scripts, importing the simulator under its own name (balloon_sim) from balloongym's copy"""
-    path = SCRIPTS / f"{name}.py"
-    if not path.exists():
-        pytest.skip(f"{path} is not in this checkout")
-    sys.modules.setdefault("balloon_sim", balloongym.sim)
-    sys.modules.setdefault("balloon_sim.wind", sim_wind)
-    spec = importlib.util.spec_from_file_location(name, path)
+    """A script, as a module"""
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -48,11 +41,11 @@ def _script(name: str):
 
 @pytest.fixture(scope="module")
 def wind():
-    """2 degrees, as ERA5 records are, so the original scripts' grid assumption holds"""
+    """2 degrees, as ERA5 records are, which the fitting scripts assume"""
     return winds.synthetic(seed=3, resolution_deg=2.0, levels=6)
 
 
-# --- the fits are the repo's scripts ---------------------------------------------------------------------------------
+# --- the fits agree with the fitting scripts ---------------------------------------------------------------------------------
 
 
 def test_the_station_fit_is_the_measured_kernel_scripts(wind, tmp_path):
@@ -95,17 +88,17 @@ def test_default_changes_nothing_and_fit_is_used_everywhere(wind):
     assert kernels.fit_task(task, wind) is task and station_config(task, wind).kernel.east_km == json.loads(Path(MEASURED_KERNEL).read_text())["east_km"]
     fitted = kernels.fit_task(task, wind, "fit")
     assert fitted.kernel and float(station_config(fitted, wind).kernel.east_km) == json.loads(Path(fitted.kernel).read_text())["east_km"]
-    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, kernel="fit", task_kwargs={"n_moves": 20}).unwrapped
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, kernel="fit", n_moves=20).unwrapped
     assert env.task.kernel == fitted.kernel and env.core.config.kernel.east_km == station_config(fitted, wind).kernel.east_km
     out = benchmark.evaluate(fitted, wind, "mpc", seeds=[0])  # the reference MPC plans with it too
     assert 0.0 <= out["value"][0] <= 1.0
 
 
 def test_a_fleet_fit_sets_the_error_unless_a_size_is_chosen(wind):
-    env = gym.make("BalloonGym/Reach-v0", wind=wind, kernel="fit", task_kwargs={"distance_km": 1000.0}).unwrapped
+    env = gym.make("BalloonGym/Reach-v0", wind=wind, kernel="fit", distance_km=1000.0).unwrapped
     fit = kernels.fit_belief(wind, (20.0, 50.0))
     assert env.task.belief.horizontal_km == pytest.approx(fit["horizontal_km"]) and env.task.belief.sigma == pytest.approx(fit["sigma"])
-    kept = gym.make("BalloonGym/Reach-v0", wind=wind, kernel="fit", sigma_ms=1.0, task_kwargs={"distance_km": 1000.0}).unwrapped
+    kept = gym.make("BalloonGym/Reach-v0", wind=wind, kernel="fit", sigma_ms=1.0, distance_km=1000.0).unwrapped
     assert kept.task.belief.sigma == 1.0 and kept.task.belief.hours == pytest.approx(fit["hours"])
     with pytest.raises(ValueError):
         gym.make("BalloonGym/Reach-v0", wind=wind, kernel="nope")
@@ -127,7 +120,7 @@ def _small(i):
 
 def test_a_generator_moves_on_every_few_episodes_and_is_reproducible():
     gen = sources.Generator(_small)
-    env = gym.make("BalloonGym/Reach-v0", wind=gen, wind_every=2, task_kwargs={"distance_km": 1000.0, "n_moves": 3}).unwrapped
+    env = gym.make("BalloonGym/Reach-v0", wind=gen, wind_every=2, distance_km=1000.0, n_moves=3).unwrapped
     seen = []
     for i in range(5):
         env.reset(seed=i)
@@ -142,7 +135,7 @@ def test_a_generator_may_return_a_records_arrays(tmp_path):
         _save(_small(i), tmp_path / f"{i}.npz")
         return dict(np.load(tmp_path / f"{i}.npz"))
 
-    env = gym.make("BalloonGym/StationKeeping-v0", wind=sources.Generator(sample), wind_every=1, task_kwargs={"n_moves": 5})
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=sources.Generator(sample), wind_every=1, n_moves=5)
     for i in range(3):
         env.reset(seed=i)
         env.step(env.action_space.sample())
@@ -159,7 +152,7 @@ def test_a_pool_of_records_is_flown_in_turn(tmp_path):
     for i in range(3):
         _save(_small(i), tmp_path / f"{i}.npz")
         paths.append(str(tmp_path / f"{i}.npz"))
-    env = gym.make("BalloonGym/Reach-v0", wind=paths, wind_every=1, task_kwargs={"distance_km": 1000.0, "n_moves": 3}).unwrapped
+    env = gym.make("BalloonGym/Reach-v0", wind=paths, wind_every=1, distance_km=1000.0, n_moves=3).unwrapped
     firsts = set()
     for i in range(3):
         env.reset(seed=i)
@@ -169,7 +162,7 @@ def test_a_pool_of_records_is_flown_in_turn(tmp_path):
 
 def test_the_vector_env_moves_the_whole_batch_to_the_next_wind():
     envs = gym.make_vec("BalloonGym/Reach-v0", num_envs=3, vectorization_mode="vector_entry_point", wind=sources.Generator(_small),
-                        wind_every=1, task_kwargs={"distance_km": 1000.0, "n_moves": 4})
+                        wind_every=1, distance_km=1000.0, n_moves=4)
     envs.reset(seed=0)
     single = envs.unwrapped.single
     before = np.asarray(single.wind.truth.uv[0, 0, 4, 4]).tolist()
@@ -188,7 +181,7 @@ def test_a_random_wind_is_seeded_sized_and_flies(kind):
     assert np.array_equal(np.asarray(a.truth.uv), np.asarray(b.truth.uv))
     zero = np.asarray(winds.random_field(kind, seed=4, resolution_deg=5.0, levels=6, mean="zero").truth.uv)
     assert np.sqrt(np.mean(zero[..., :-1, :] ** 2)) == pytest.approx(6.0, rel=0.05)
-    env = gym.make("BalloonGym/Reach-v0", wind=kind, task_kwargs={"distance_km": 1000.0, "n_moves": 3})
+    env = gym.make("BalloonGym/Reach-v0", wind=kind, distance_km=1000.0, n_moves=3)
     env.reset(seed=0)
     env.step(env.action_space.sample())
     gen = sources.random_generator(kind, resolution_deg=5.0, levels=6)

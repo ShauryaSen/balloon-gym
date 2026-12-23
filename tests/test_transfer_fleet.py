@@ -1,7 +1,6 @@
-"""The fleet-task transfer: its environment against the pilot and the scorer, training, the CLI, the test evaluator
-and the summary, on small synthetic winds and constructed rows."""
+"""The fleet missions' learned policy: its environment against the numpy flight and scorer, training, the CLI,
+the test evaluator and the summary, on small synthetic winds and constructed rows."""
 
-import csv
 import dataclasses
 import json
 
@@ -10,13 +9,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from balloongym import records
+from balloongym import missions, records
 from balloongym import wind as winds
 from balloongym.sim import rl
-from scripts import mission_pilot as pilot
+from balloongym.sim.dynamics import clip, step
 from scripts import transfer_eval as te
 from scripts import transfer_fleet_eval as fe
-from scripts import transfer_fleet_summary as fs
 from scripts import transfer_fleet_train as ft
 
 
@@ -26,18 +24,18 @@ def wind():
 
 
 @pytest.mark.parametrize("task", ft.TASKS)
-def test_drift_flies_the_pilots_tracks_and_the_reward_sums_to_the_score(task, wind):
+def test_drift_flies_the_same_tracks_and_the_reward_sums_to_the_score(task, wind):
     m = ft.Mission(task)
     launches, drawn = ft.draw_launches(m, wind, [0, 1, 2, 3])
     values, lat, lon = ft.make_evaluate(m)(None, wind.truth, wind.earlier, launches)
     assert lat.shape == (4, m.samples, m.cfg.n_balloons)
     hours = m.step_hours * np.arange(1, m.samples + 1)
     for i, launch in enumerate(drawn):
-        flight = pilot.fly(task, "drift", m.cfg, wind, launch)
+        flight = missions.fly(task, "drift", m.cfg, wind, launch)
         np.testing.assert_array_equal(np.asarray(lat[i]), flight["lat"])
         np.testing.assert_array_equal(np.asarray(lon[i]), flight["lon"])
         np.testing.assert_allclose(flight["hours"], hours)
-        ref = pilot.score(task, m.cfg, launch, flight)
+        ref = missions.score(task, m.cfg, launch, flight)
         for k in ft.METRICS[task]:
             assert float(values[k][i]) == pytest.approx(ref[k], abs=1e-5)
     np.testing.assert_allclose(values["return"], values[ft.HEADLINE[task]], atol=1e-5)
@@ -53,7 +51,7 @@ def test_any_policy_is_scored_like_mission_scores(task, wind):
     values, lat, lon = ft.make_evaluate(m)(params, wind.truth, wind.earlier, launches)
     hours = m.step_hours * np.arange(1, m.samples + 1)
     for i, launch in enumerate(drawn):
-        ref = pilot.score(task, m.cfg, launch, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
+        ref = missions.score(task, m.cfg, launch, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
         assert float(values[ft.HEADLINE[task]][i]) == pytest.approx(ref[ft.HEADLINE[task]], abs=1e-5)
     obs, _ = env.reset(wind.truth, wind.earlier, ft.take(launches, 0))
     assert obs.shape == (m.cfg.n_balloons, env.obs_size(18)) and bool(jnp.isfinite(obs).all())
@@ -146,46 +144,6 @@ def test_evaluator_writes_policies_and_baselines_on_the_test_launches(tmp_path, 
         fe.run("targets", str(tmp_path / "manifest.json"), {"steer": str(tmp_path / "p.npz")}, str(tmp_path / "y.jsonl"))
 
 
-def make_rows(task, policies, value):
-    """Rows for 384 launches: policy p scores value(p, launch) on the headline and half of it on the other metrics"""
-    rows = []
-    for policy in policies:
-        for seed in range(384):
-            v = value(policy, seed)
-            rows.append({"task": task, "policy": policy, "kind": "x", "params": None if policy in fs.BASELINES else f"runs/{policy}.npz",
-                         "source": "era5", "grid_deg": 1.0, "step_hours": 6.0, "file": f"m{seed // 32 + 1}.npz", "year": 2022,
-                         "month": seed // 32 + 1, "launch": seed % 32, "launch_seed": seed, "start_hours": 24.0, "start_time": f"t{seed}",
-                         "region_lat": 1.0, "region_lon": 2.0, "n_balloons": 4, "sigma_ms": 3.2, "headline": fs.HEADLINE[task],
-                         "failed": 0, **{k: v if k == fs.HEADLINE[task] else v / 2 for k in fs.METRICS[task]}})
-    return rows
-
-
-def write(folder, name, rows):
-    folder.mkdir(exist_ok=True)
-    (folder / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-
-
-def test_summary_pairs_sources_with_tuned_and_steer(tmp_path):
-    rows = tmp_path / "rows"
-    seeds = lambda s: [f"{s}-s{k}" for k in range(1, 6)]
-    write(rows, "tuned", make_rows("area", seeds("tuned"), lambda p, i: 0.20 + 0.01 * (int(p[-1]) - 3) + 0.1 * (i % 2)))
-    write(rows, "gp", make_rows("area", seeds("gp"), lambda p, i: 0.15 + 0.01 * (int(p[-1]) - 3) + 0.1 * (i % 2)))
-    write(rows, "baselines", make_rows("area", fs.BASELINES, lambda p, i: (0.05 if p == "drift" else 0.12) + 0.1 * (i % 2)))
-    text = fs.run(rows, tmp_path / "out", draws=500)
-    assert "Partial: missing limited, archive, original" in text
-    with (tmp_path / "out" / "table.csv").open() as f:
-        by = {x["name"]: x for x in csv.DictReader(f)}
-    assert float(by["tuned"]["headline"]) == pytest.approx(0.25) and float(by["tuned"]["overlap"]) == pytest.approx(0.125)
-    assert float(by["gp"]["diff_vs_tuned"]) == pytest.approx(-0.05)
-    assert float(by["gp"]["diff_vs_tuned_low"]) == pytest.approx(-0.05)  # paired seeds and launches: no spread
-    assert float(by["steer"]["diff_vs_tuned"]) == pytest.approx(-0.08) and float(by["tuned"]["diff_vs_steer"]) == pytest.approx(0.08)
-    assert by["archive"]["status"] == "missing" and by["drift"]["kind"] == "baseline"
-    write(tmp_path / "bad", "gp", make_rows("area", seeds("gp"), lambda p, i: 0.1))
-    write(tmp_path / "bad", "tuned", make_rows("targets", seeds("tuned"), lambda p, i: 0.1))
-    with pytest.raises(ValueError, match="task"):
-        fs.run(tmp_path / "bad", tmp_path / "out2")
-
-
 @pytest.mark.parametrize("task", ft.TASKS)
 def test_target_action_heads_for_its_altitude_and_is_scored_like_mission_scores(task, wind):
     m = ft.Mission(task, action="target").check()
@@ -200,7 +158,7 @@ def test_target_action_heads_for_its_altitude_and_is_scored_like_mission_scores(
     values, lat, lon = ft.make_evaluate(m)(params, wind.truth, wind.earlier, launches)
     hours = m.step_hours * np.arange(1, m.samples + 1)
     for i, launch in enumerate(drawn):
-        ref = pilot.score(task, m.cfg, launch, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
+        ref = missions.score(task, m.cfg, launch, {"lat": np.asarray(lat[i], float), "lon": np.asarray(lon[i], float), "hours": hours})
         assert float(values[ft.HEADLINE[task]][i]) == pytest.approx(ref[ft.HEADLINE[task]], abs=1e-5)
 
 
@@ -216,7 +174,7 @@ def test_drift_features_point_where_the_forecast_carries_each_level(wind):
     b = jax.tree.map(lambda a: a[0], s.balloons)
     x = b._replace(altitude_km=wind.earlier.altitude_km[3])
     for _ in range(24):
-        x = pilot.clip(wind.earlier, pilot.step(wind.earlier, x, jnp.float32(0.0), 0.5))
+        x = clip(wind.earlier, step(wind.earlier, x, jnp.float32(0.0), 0.5))
     want = rl._offset(b.lat, b.lon, x.lat, x.lon) / m.cfg.region_radius_km
     got = np.asarray(obs[0, obs0.shape[1] - 6 * m.cfg.n_sites:][: 18 * 4]).reshape(18, 2, 2)[3, 1]
     np.testing.assert_allclose(got, np.asarray(want), atol=1e-4)

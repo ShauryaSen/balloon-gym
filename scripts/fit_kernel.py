@@ -1,20 +1,16 @@
-"""Fit the belief kernel's lengthscales and amplitude to a record's forecast error
+"""Fit the belief kernel's lengthscales and amplitude to a record's forecast error, and print the BeliefConfig.
 
-    uv run scripts/fit_kernel.py records/cbottle_jul_s100.npz --stale-hours 24
-    uv run scripts/fit_kernel.py records/era5_npac_wide.npz
+    python scripts/fit_kernel.py record.npz --stale-hours 24
+    python scripts/fit_kernel.py record.npz                    # the record's own forecast_u and forecast_v
 
-The error fitted is that of a day-old forecast: the truth as it was `--stale-hours` earlier, which any wind
-time series can supply (DESIGN.md, 26). Without the flag the record must carry its own forecast_u and
-forecast_v, and the error is their difference from the truth. The belief's kernel is meant to describe that error, and its settings are zermelo's
-hand-set numbers until this script replaces them with the record's own. It prints a BeliefConfig to paste.
+With --stale-hours the forecast is the truth that many hours earlier, which any wind time series can supply.
 
     e = truth - forecast,   k(x, x') = sigma^2 * Matern52(place, altitude) * Matern32(time)
 
 The kernel is a product over axes, so each axis is fitted on its own: hold three of the four coordinates
 equal, measure how the correlation of the error falls off along the fourth, and pick the lengthscale whose
-Matern curve matches. sigma is the error's own standard deviation, pooled over both components. Nothing here
-is a maximum-likelihood fit of the full kernel; it is a moment fit per axis, which is what a product kernel
-with one lengthscale per axis can absorb anyway.
+Matern curve matches. sigma is the error's own standard deviation, pooled over both components. This is a moment fit
+per axis, not a maximum-likelihood fit of the full kernel.
 """
 
 import argparse
@@ -35,11 +31,11 @@ def error(record, stale_hours: float | None) -> np.ndarray:
         step = float(np.diff(record["hours"]).mean())
         frames = int(round(stale_hours / step))
         if frames < 1 or frames >= u.shape[0]:
-            raise SystemExit(f"{stale_hours} h is {frames} frames of {step:.0f} h; the record has {u.shape[0]}")
+            raise ValueError(f"{stale_hours} h is {frames} frames of {step:.0f} h; the record has {u.shape[0]}")
         return np.stack([u[frames:] - u[:-frames], v[frames:] - v[:-frames]], axis=-1)  # truth now minus truth then
     missing = [k for k in ("forecast_u", "forecast_v") if k not in record]
     if missing:
-        raise SystemExit(f"the record has no {', '.join(missing)}: pass --stale-hours to build a forecast from the truth")
+        raise ValueError(f"the record has no {', '.join(missing)}: pass --stale-hours to build a forecast from the truth")
     return np.stack([u - record["forecast_u"], v - record["forecast_v"]], axis=-1)
 
 

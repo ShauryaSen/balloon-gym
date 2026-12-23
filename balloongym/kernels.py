@@ -3,19 +3,18 @@
 Every belief in balloongym is a Gaussian process over the forecast's error, so it needs a kernel: how the error
 at one place, altitude and time is related to the error at another. The defaults were fitted once, to ERA5:
 
-    station keeping   the measured kernel (sim/data/measured-kernel-2026-11-18.json): eight weeks of tropical ERA5,
-                      the persistence forecast's error (the truth 24 h earlier), measured lag by lag
-    fleet tasks       BeliefConfig: 3.2 m/s, 544 km, 1.3 km, 9.1 h, the same error in July 2021 between 20N and 50N
+    benchmark missions   the measured kernel (sim.fidelity.MEASURED_KERNEL): eight weeks of tropical ERA5, the
+                         error of the persistence forecast (the truth 24 h earlier), measured lag by lag
+    reach tasks          BeliefConfig: 3.2 m/s, 544 km, 1.3 km, 9.1 h, the same error in July 2021 between 20N and 50N
 
-`kernel="fit"` runs the same two fits on the chosen wind instead, so a belief over generated wind (or another
-month, or another region) is calibrated to that wind's own error. The procedures are the repo's
-scripts/measure_error_covariance.py with scripts/fit_measured_kernel.py, and scripts/fit_kernel.py, read from a
-`Wind` in place of a record path. Two changes, both for winds other than ERA5's 2 degree grid: the grid spacing is
-read from the wind rather than assumed 2 degrees, and an east offset is in km at the band's middle latitude
-(cos 0 = 1 in the tropics, so the tropical numbers are unchanged).
+`kernel="fit"` runs the same two fits on the chosen wind instead, so the wind estimate over generated wind (or another
+month, or another region) is calibrated to that wind's own error. They are the fits of
+scripts/measure_error_covariance.py with scripts/fit_measured_kernel.py, and of scripts/fit_kernel.py, read from a
+`Wind` in place of a record path, with the grid spacing read from the wind and an east offset in km taken at the band's
+middle latitude.
 
 A station kernel is written to a JSON cache (BALLOONGYM_CACHE, default ~/.cache/balloongym), keyed by the wind's
-contents, and the task carries its path; a fleet task carries the fitted numbers in its BeliefConfig.
+contents, and the task carries its path; a reach task carries the fitted numbers in its BeliefConfig.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from balloongym.mission_scores import EARTH_RADIUS_KM
 from balloongym.sim.degrade import error_size
 from balloongym.sim.fidelity import LAUNCH_BAND
 from balloongym.sim.wind import is_global
@@ -36,8 +36,7 @@ from balloongym.wind import Wind
 
 KERNELS = ("default", "fit")
 KM_PER_DEG = 111.2
-EARTH_RADIUS_KM = 6371.0
-STALE_HOURS = 24.0  # the fleet tasks' forecast: a day old
+STALE_HOURS = 24.0  # the persistence forecast's age
 
 # measure_error_covariance.py and fit_measured_kernel.py
 REACH_KM = 1780.0  # 8 cells of 2 degrees
@@ -193,7 +192,7 @@ def station_kernel(wind: Wind, band: tuple[float, float] = LAUNCH_BAND) -> str:
     return str(path)
 
 
-# --- the fleet tasks: BeliefConfig ----------------------------------------------------------------------------------
+# --- the reach tasks: BeliefConfig ----------------------------------------------------------------------------------
 
 
 def _correlation_along(e: np.ndarray, axis: int) -> np.ndarray:
@@ -269,7 +268,8 @@ def fit_task(task: Task, wind: Wind, kernel: str = "default", keep_sigma: bool =
         fitted = dataclasses.replace(task, kernel=station_kernel(wind))
         if keep_sigma:
             return fitted
-        return dataclasses.replace(fitted, belief=dataclasses.replace(task.belief, sigma=float(error_size(wind.truth, wind.earlier, LAUNCH_BAND))))
+        sigma = float(error_size(wind.truth, wind.earlier, LAUNCH_BAND))
+        return dataclasses.replace(fitted, belief=dataclasses.replace(task.belief, sigma=sigma))
     fitted = fit_belief(wind, task.task.lat_band)
     if keep_sigma:
         fitted.pop("sigma")

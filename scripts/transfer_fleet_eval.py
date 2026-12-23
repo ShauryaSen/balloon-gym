@@ -1,4 +1,4 @@
-"""Score fleet policies (area coverage or targeted observation) and the two reference rules on the 2022 test launches.
+"""Score fleet policies (area coverage or targeted observation) and the two reference rules on the test launches of 2022.
 Each policy and launch gets one JSON line.
 
     python scripts/transfer_fleet_eval.py --task area --manifest test2022/manifest.json \
@@ -6,14 +6,14 @@ Each policy and launch gets one JSON line.
     python scripts/transfer_fleet_eval.py --task area --manifest test2022/manifest.json --baselines --out rows/baselines.jsonl
 
 The manifest is station keeping's (scripts/transfer_eval.py, checked by its read_manifest). It has twelve 2022
-months and seeds 32 (m - 1) + i in month m. Each seed fixes mission_pilot.draw's launch: the start hour (the same as
+months and seeds 32 (m - 1) + i in month m. Each seed fixes missions.draw's launch: the start hour (the same as
 station keeping's), the region centre, the balloons' ring and altitudes, and the sites and their windows. Nothing
 about a launch depends on the policy or the task.
 
-Every controller flies the true wind in the pilot's 3 min steps, and mission_scores scores every track in float64.
+Every controller flies the true wind in 3 min steps, and mission_scores scores every track in float64.
 A learned policy acts on its mean every decide_minutes, from the persistence forecast corrected at 3.2 m/s
-(scripts/transfer_fleet_train.py). --baselines flies mission_pilot's "drift" (holds its launch altitude) and
-"steer" (greedy hourly rule on the uncorrected persistence forecast). Neither depends on the training source, so
+(scripts/transfer_fleet_train.py). --baselines flies "drift" (holds its launch altitude) and
+"steer" (greedy steering on the uncorrected persistence forecast). Neither depends on the training source, so
 they are scored once per task, in their own file.
 """
 
@@ -31,12 +31,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from balloongym import missions
 from balloongym import wind as winds
-from scripts import mission_pilot as pilot
 from scripts import transfer_eval as te
 from scripts import transfer_fleet_train as ft
 
-BASELINES = pilot.CONTROLLERS  # ("drift", "steer")
+BASELINES = missions.CONTROLLERS  # ("drift", "steer")
 
 
 def _need(ok, message: str) -> None:
@@ -96,7 +96,7 @@ def run(task: str, manifest_path: str, policies: dict[str, str], out: str, basel
                 accounted, lat, lon = evaluate(params, truth, forecast, launches)
                 lat, lon = np.asarray(lat, float), np.asarray(lon, float)
                 for i, launch in enumerate(drawn):
-                    values = pilot.score(task, cfg, launch, {"lat": lat[i], "lon": lon[i], "hours": hours})
+                    values = missions.score(task, cfg, launch, {"lat": lat[i], "lon": lon[i], "hours": hours})
                     gap = abs(values[headline] - float(accounted[headline][i]))
                     worst, gaps = max(worst, gap), gaps + (gap > 1e-5)
                     f.write(_row(launch_fields[i], name, path, "learned", values, metrics))
@@ -107,8 +107,8 @@ def run(task: str, manifest_path: str, policies: dict[str, str], out: str, basel
                 for name in BASELINES:
                     got = []
                     for i, launch in enumerate(drawn):
-                        flight = pilot.fly(task, name, cfg, wind, launch)
-                        values = pilot.score(task, cfg, launch, flight)
+                        flight = missions.fly(task, name, cfg, wind, launch)
+                        values = missions.score(task, cfg, launch, flight)
                         got.append(values[headline])
                         f.write(_row(launch_fields[i], name, None, "baseline", values, metrics, flight["failed"]))
                         rows += 1

@@ -9,10 +9,10 @@ import pytest
 
 from balloongym import make_task, synthetic
 from balloongym.env import StationEnv, missions_for
+from balloongym.policies import load_policy
 from balloongym.sim import qrdqn
 from balloongym.train import train_transfer, transfer_seeds
 from scripts import transfer_train as cli
-from scripts.evaluate import load_params
 
 
 def test_common_panel_is_disjoint_and_contiguous():
@@ -86,7 +86,7 @@ def test_cli_saves_loadable_checkpoints(tmp_path, monkeypatch):
             "--valid", str(paths[1]), "--steps", "8"]
     cli.main(args)
     for name in ["best", "last"]:
-        assert load_params(str(out / f"params_{name}.npz"))[0][0][0].shape == (112, 256)
+        assert load_policy(out / f"params_{name}.npz")[0][0].shape == (112, 256)
     assert json.loads((out / "trained.json").read_text())["best_twr50"] == 0.25
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["sigma_ms"] == 3.2

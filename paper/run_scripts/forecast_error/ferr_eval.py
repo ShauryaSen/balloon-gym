@@ -1,4 +1,4 @@
-"""ferr1: fly setup C QR-DQN policies on the 128 launches of 2021 validation exactly as train_transfer validates them
+"""Fly QR-DQN policies on the 128 launches of 2021 validation exactly as train_transfer validates them
 (same records, seeds 200,000-200,127 split over the 12 windows, same env config with correction scale 3.2, same
 qrdqn.evaluate), under the default 24 h persistence forecast ("persistence") or the stored-error forecast at sigma S.
 Never reads 2022. One JSON line per policy, condition and launch.
@@ -23,7 +23,7 @@ from balloongym.env import StationEnv, missions_for  # noqa: E402
 from balloongym.sim import qrdqn  # noqa: E402
 from balloongym.train import VALIDATION_SEED_OFFSET, qr_for_step, transfer_seeds  # noqa: E402
 from ferr_common import stored_error_wind  # noqa: E402
-from scripts.evaluate import load_params  # noqa: E402
+from balloongym.policies import load_policy  # noqa: E402
 
 SETUP_C = qrdqn.QRConfig(layers=3, hidden=256, learning_rate=5e-5)
 
@@ -45,7 +45,7 @@ def main():
     policies = {}
     for item in x.policy:
         name, _, path = item.partition("=")
-        policies[name] = (path, [tuple(jax.numpy.asarray(v, jax.numpy.float32) for v in layer) for layer in load_params(path)[0]])
+        policies[name] = (path, [tuple(jax.numpy.asarray(v, jax.numpy.float32) for v in layer) for layer in load_policy(path)])
     score = None
     tmp = x.out.with_name(x.out.name + ".tmp")
     began = time.time()

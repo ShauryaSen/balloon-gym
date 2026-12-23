@@ -1,0 +1,75 @@
+{
+ "about": "QR-DQN with the powered balloon, 128 parallel balloons, one GPU per run, several GPU types. gpu_hours is the whole job; training_loop_minutes excludes start-up.",
+ "runs": [
+  {
+   "training_wind": "BLE generated",
+   "seed": 1,
+   "transitions": 40000000,
+   "training_loop_minutes": 89.28513156545038,
+   "gpu_hours": 1.51
+  },
+  {
+   "training_wind": "BLE generated",
+   "seed": 2,
+   "transitions": 40000000,
+   "training_loop_minutes": 112.52619117206584,
+   "gpu_hours": 1.89
+  },
+  {
+   "training_wind": "BLE generated",
+   "seed": 3,
+   "transitions": 40000000,
+   "training_loop_minutes": 105.74898870575126,
+   "gpu_hours": 1.77
+  },
+  {
+   "training_wind": "BLE generated",
+   "seed": 4,
+   "transitions": 40000000,
+   "training_loop_minutes": 148.9192212013838,
+   "gpu_hours": 2.49
+  },
+  {
+   "training_wind": "BLE generated",
+   "seed": 5,
+   "transitions": 40000000,
+   "training_loop_minutes": 114.79589501958301,
+   "gpu_hours": 1.93
+  },
+  {
+   "training_wind": "ERA5",
+   "seed": 1,
+   "transitions": 40000000,
+   "training_loop_minutes": 157.37253772880067,
+   "gpu_hours": 2.64
+  },
+  {
+   "training_wind": "ERA5",
+   "seed": 2,
+   "transitions": 40000000,
+   "training_loop_minutes": 122.39142316080009,
+   "gpu_hours": 2.06
+  },
+  {
+   "training_wind": "ERA5",
+   "seed": 3,
+   "transitions": 40000000,
+   "training_loop_minutes": 135.4704648809003,
+   "gpu_hours": 2.28
+  },
+  {
+   "training_wind": "ERA5",
+   "seed": 4,
+   "transitions": 40000000,
+   "training_loop_minutes": 102.49694755976476,
+   "gpu_hours": 1.73
+  },
+  {
+   "training_wind": "ERA5",
+   "seed": 5,
+   "transitions": 40000000,
+   "training_loop_minutes": 102.88727255303723,
+   "gpu_hours": 1.73
+  }
+ ]
+}

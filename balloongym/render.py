@@ -1,13 +1,14 @@
-"""A picture of an episode: the paths on a map with the task's points, and altitude over time. Needs matplotlib."""
+"""A picture of an episode: the balloons' paths on a map with the station, and their altitudes. Needs matplotlib."""
 
 from __future__ import annotations
 
 import numpy as np
 
+from balloongym.sim.dynamics import EARTH_RADIUS_M
 from balloongym.tasks import Task
 
 COLOURS = ["#2f6fde", "#e2852e", "#2a9d5c", "#c0392b", "#7d3cb5", "#8a6d3b"]
-EARTH_RADIUS_KM = 6371.0
+EARTH_RADIUS_KM = EARTH_RADIUS_M / 1000.0
 
 
 def _unwrap(lon: np.ndarray, centre: float) -> np.ndarray:

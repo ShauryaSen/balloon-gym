@@ -1,5 +1,5 @@
-"""Numbers the refactor must not move: scores of the built-in controllers on fixed launches for each task, and a few
-training losses at a fixed seed. `python tests/golden.py` rewrites tests/golden.json; tests/test_golden.py checks them."""
+"""The published behaviour: scores of the built-in controllers on fixed launches for each task, and a few training
+losses at a fixed seed. `python tests/golden.py` rewrites tests/golden.json; tests/test_golden.py checks them."""
 
 import json
 import sys
@@ -48,13 +48,12 @@ def station_scores() -> dict:
 
 
 def legacy_scores() -> dict:
-    task, wind = make_task("reach"), winds.synthetic()
+    task, wind = make_task("reach"), winds.synthetic(levels=10)
     return {"reach_coast": benchmark.evaluate(task, wind, "coast", seeds=range(2))["value"].tolist()}
 
 
 def fleet_scores() -> dict:
     from balloongym import missions as ft
-    from balloongym import missions as pilot
     from balloongym.train import FLEET_RL
 
     wind, out = fleet_wind(), {}
@@ -62,7 +61,7 @@ def fleet_scores() -> dict:
         m = ft.Mission(task)
         launches, drawn = ft.draw_launches(m, wind, [0, 1])
         for c in ("drift", "steer"):
-            out[f"{task}_{c}"] = [pilot.score(task, m.cfg, d, pilot.fly(task, c, m.cfg, wind, d))[ft.HEADLINE[task]] for d in drawn]
+            out[f"{task}_{c}"] = [ft.score(task, m.cfg, d, ft.fly(task, c, m.cfg, wind, d))[ft.HEADLINE[task]] for d in drawn]
         params = rl.init_params(jax.random.key(1), ft.make_env(m).obs_size(18), FLEET_RL)
         params["pi"][-1]["w"] = params["pi"][-1]["w"] * 300.0
         values, _, _ = ft.make_evaluate(m)(params, wind.truth, wind.earlier, launches)
@@ -95,8 +94,7 @@ def training_losses() -> dict:
 
 
 def measured_sigma() -> dict:
-    """Station keeping with the correction's scale set to the wind's own error, as env.station_config read it before
-    the scale was fixed at FORECAST_SIGMA_MS: these must equal the numbers recorded before that change"""
+    """Station keeping with the correction's assumed error size set to the wind's own"""
     from balloongym.sim.degrade import error_size
     from balloongym.sim.fidelity import LAUNCH_BAND
 

@@ -1,8 +1,14 @@
-"""Wind for the environments: an ERA5 record, or a synthetic field that needs no download.
+"""Wind for the environments: an ERA5 record, your own arrays, or a synthetic field that needs no download.
 
-A record is an .npz with u, v (time, altitude, lat, lon), hours, altitude_km, latitude, longitude, and
-optionally forecast_u, forecast_v: the truth 24 h earlier, a persistence forecast (the project's ERA5 records
-carry it). `Wind` holds the truth and, when there is one, that forecast.
+A record is an .npz with u, v ordered (hours, altitude_km, latitude, longitude), those four axes, and optionally
+forecast_u, forecast_v. A `Wind` holds the truth the balloon flies in and the forecast controllers see. Without a
+forecast of its own, a wind is forecast by persistence: the truth 24 h earlier.
+
+    load, save, from_arrays     records on disk and arrays in memory
+    synthetic, random_field     winds that need no data
+    with_forecast               the same wind with another forecast
+    with_forecast_error         the same wind with a forecast wrong by a chosen amount
+    with_levels                 the wind seen through fewer altitude levels
 """
 
 from __future__ import annotations
@@ -15,14 +21,17 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from balloongym.sim.wind import WindField, is_global, load_record, wind_at
+from balloongym.sim import belief, degrade
+from balloongym.sim.config import BeliefConfig
+from balloongym.sim.wind import WindField, field_from_arrays, is_global, load_record, wind_at
 
 __all__ = ["LOOKAHEAD_HOURS", "RANDOM", "ForecastLeakWarning", "Wind", "WindField", "check_forecast", "check_longitudes", "from_arrays",
-           "future_truth_hours", "load", "persistence", "random_field", "save", "synthetic", "wind_at", "with_forecast"]
+           "future_truth_hours", "load", "load_record", "persistence", "random_field", "save", "synthetic", "wind_at", "with_forecast",
+           "with_forecast_error", "with_levels"]
 
 LOOKAHEAD_HOURS = 12.0
 """The furthest ahead of its decision any default controller reads the forecast: the station MPC's 12 h horizon, the
-fleet missions' steer lookahead and drift features (records.MARGIN_HOURS). A forecast that copies the truth less
+greedy steering's lookahead and the fleet drift features (records.MARGIN_HOURS). A forecast that copies the truth less
 than this many hours earlier shows those controllers the truth after their decision."""
 
 
@@ -32,14 +41,14 @@ class ForecastLeakWarning(UserWarning):
 
 class Wind(NamedTuple):
     truth: WindField
-    earlier: WindField  # the persistence forecast: the truth `lag` hours earlier at the same place
+    earlier: WindField  # the forecast: by default persistence, the truth 24 h earlier at the same place
 
 
 def persistence(truth: WindField, lag_hours: float = 24.0) -> WindField:
     """The truth lag_hours earlier, frame by frame. Frames before the record has lag_hours of history are held
     at the record's first frame.
 
-    The shift is a whole number of frames, rounded from lag_hours / the first frame step, as it always has been.
+    The shift is a whole number of frames, rounded from lag_hours / the first frame step.
     Raises if a positive lag rounds to no frames (that would be the truth itself, a perfect forecast: pass lag 0 or
     with_forecast(wind, "truth") for that); warns if the lag is not a whole number of frames or the frames are not
     evenly spaced, since then the forecast's real age is not lag_hours."""
@@ -62,11 +71,9 @@ def persistence(truth: WindField, lag_hours: float = 24.0) -> WindField:
 
 
 def load(path: str) -> Wind:
-    """A record's truth, and its own persistence forecast if it carries one (else one built by `persistence`)"""
-    truth = load_record(path)
-    check_longitudes(truth.lon, path)
-    earlier = load_record(path, "forecast_") if "forecast_u" in np.load(path).files else persistence(truth)
-    return Wind(truth, earlier)
+    """The Wind of a record file (see from_arrays)"""
+    with np.load(path) as record:
+        return from_arrays(record)
 
 
 def save(path: str, wind: Wind, **extra) -> None:
@@ -86,28 +93,12 @@ def save(path: str, wind: Wind, **extra) -> None:
 
 
 def from_arrays(arrays) -> Wind:
-    """A Wind from a record's arrays in memory (a dict with a record's keys, or an np.load result), read exactly as
-    `load` reads the file: every axis made ascending, the seam column added to a global field, and the record's own
-    forecast if it carries forecast_u and forecast_v, else persistence. What a generator's adapter returns."""
-
-    truth = _field(arrays, "")
-    return Wind(truth, _field(arrays, "forecast_") if "forecast_u" in arrays else persistence(truth))
-
-
-def _field(arrays, prefix: str) -> WindField:
-    """One field of a record's arrays, read as `load` reads it"""
-    uv = np.stack([np.asarray(arrays[f"{prefix}u"]), np.asarray(arrays[f"{prefix}v"])], axis=-1)
-    axes = [np.asarray(arrays[k]) for k in ("hours", "altitude_km", "latitude", "longitude")]
-    for i, coordinate in enumerate(axes):
-        if coordinate[0] > coordinate[-1]:
-            axes[i] = coordinate[::-1]
-            uv = np.flip(uv, axis=i)
-    hours, altitude_km, lat, lon = axes
-    check_longitudes(lon, "the record's forecast" if prefix else "the record")
-    if is_global(lon):
-        lon = np.append(lon, lon[0] + 360.0)
-        uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
-    return WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (hours, altitude_km, lat, lon, uv)))
+    """The Wind of a record's arrays: a dict (or np.load result) with u and v in m/s, ordered (hours, altitude_km,
+    latitude, longitude), and those four axes. Axes may run either way; longitudes are 0 to 360. forecast_u and
+    forecast_v, if present, are its forecast, else it is persistence."""
+    check_longitudes(arrays["longitude"])
+    truth = field_from_arrays(arrays)
+    return Wind(truth, field_from_arrays(arrays, "forecast_") if "forecast_u" in arrays else persistence(truth))
 
 
 def with_forecast(wind: Wind, forecast) -> Wind:
@@ -130,15 +121,47 @@ def with_forecast(wind: Wind, forecast) -> Wind:
             raise ValueError("a persistence lag is a non-negative number of hours")
         out = Wind(truth, persistence(truth, float(forecast)))
     else:
-        field = forecast if isinstance(forecast, WindField) else _field(forecast, "")
+        field = forecast if isinstance(forecast, WindField) else field_from_arrays(forecast)
         check_forecast(truth, field)
         out = Wind(truth, field)
     ahead = future_truth_hours(out)
     if ahead > 0:
         warnings.warn(f"this forecast copies the truth up to {ahead:g} h after the decision of a controller that reads "
-                      f"it {LOOKAHEAD_HOURS:g} h ahead (the default MPC and steer): the score is not a forecast's. "
+                      f"it {LOOKAHEAD_HOURS:g} h ahead (the default planners): the score is not a forecast's. "
                       "Use with_forecast(wind, 'truth') for a perfect-information diagnostic", ForecastLeakWarning, stacklevel=2)
     return out
+
+
+def with_forecast_error(wind: Wind, rms_ms: float, seed: int | jax.Array = 0) -> Wind:
+    """`wind` with a forecast that is wrong by about rms_ms m/s per component, the physical wind untouched.
+
+    The forecast is the truth minus one smooth random field, a draw of a Gaussian process with Matern 5/2 correlation
+    over 544 km and 1.3 km of altitude and Matern 3/2 over 9.1 h (sim.config.BeliefConfig). `seed` (an integer or JAX
+    key) fixes the pattern and rms_ms only scales it, so forecasts of different error sizes are wrong in the same
+    places. The size is nominal: the error met along one flight varies about it."""
+    if not (np.isfinite(rms_ms) and rms_ms >= 0):
+        raise ValueError("rms_ms is a non-negative number of m/s")
+    key = seed if isinstance(seed, jax.Array) else jax.random.key(seed)
+    return Wind(wind.truth, belief.forecast(BeliefConfig(sigma=float(rms_ms)), key, wind.truth))
+
+
+def with_levels(wind: Wind, n: int) -> Wind:
+    """`wind` seen through n of its altitude levels, on its own full grid, so a policy trained in it flies in any wind
+    of that grid.
+
+    The kept levels include the lowest and the highest and are approximately evenly spaced between; the rest are
+    filled in linearly. n = 1 is the mean over the levels. The forecast keeps the original forecast's error at every
+    level, so only the wind's vertical detail changes."""
+    truth, forecast = wind
+    levels = truth.altitude_km.shape[0]
+    if not 1 <= n <= levels:
+        raise ValueError(f"n is between 1 and the wind's {levels} levels, not {n}")
+    if forecast.uv.shape != truth.uv.shape:
+        raise ValueError("with_levels needs a forecast on the truth's own grid")
+    if n == levels:
+        return wind
+    coarse = degrade.levels(truth, n)
+    return Wind(coarse, forecast._replace(uv=coarse.uv - (truth.uv - forecast.uv)))
 
 
 def _frame_hashes(uv) -> list[bytes]:
@@ -170,8 +193,7 @@ def future_truth_hours(wind: Wind, lookahead_hours: float = LOOKAHEAD_HOURS) -> 
 
 
 def check_longitudes(lon, what: str = "the record") -> None:
-    """Raise unless a longitude axis is in 0 to 360 (plus a global field's seam column), as WindField requires:
-    wind_at reads lon % 360, so an axis in -180 to 180 or below 0 would be read at the wrong place without error"""
+    """Raise unless a longitude axis is in 0 to 360 (plus a global field's seam column), as WindField requires"""
     lon = np.asarray(lon, float)
     top = 360.0 + (lon[0] if is_global(lon) else 0.0)  # a global axis may carry its seam column at lon[0] + 360
     if lon.min() < -1e-6 or lon.max() > top + 1e-6:
@@ -199,7 +221,7 @@ def synthetic(
     seed: int = 0,
     hours: float = 240.0,
     step_hours: float = 3.0,
-    levels: int = 10,
+    levels: int = 18,
     altitude_km: tuple[float, float] = (14.3, 20.2),
     lat: tuple[float, float] = (-60.0, 60.0),
     resolution_deg: float = 2.5,
@@ -209,7 +231,7 @@ def synthetic(
 
     A mean zonal wind that turns from westerly at the bottom of the band to easterly at the top (so the choice
     of altitude matters, as in the real stratosphere), weaker toward the poles, plus a random field correlated
-    over about 1,000 km, 1.5 km and 24 h. The band matches the project's ERA5 records; frames are 3-hourly.
+    over about 1,000 km, 1.5 km and 24 h. The default band and its 18 levels match the ERA5 records; frames are 3-hourly.
     Deterministic in `seed`. Its forecast is persistence: the field 24 h earlier.
     """
     t = np.arange(0.0, hours + 1e-6, step_hours)
@@ -235,7 +257,7 @@ def synthetic(
     uv = (np.einsum("tan,yxn,cn->tayxc", np.cos(rest), np.cos(place), weights)
           - np.einsum("tan,yxn,cn->tayxc", np.sin(rest), np.sin(place), weights))
     uv[..., 0] += mean_u[None, :, :, None]
-    lo = np.append(lo, 360.0)  # the seam column, as load_record adds to a global record
+    lo = np.append(lo, 360.0)  # the seam column, as field_from_arrays adds to a global record
     uv = np.concatenate([uv, uv[:, :, :, :1]], axis=3)
     truth = WindField(*(jnp.asarray(a, dtype=jnp.float32) for a in (t, alt, la, lo, uv)))
     return Wind(truth, persistence(truth))
@@ -243,7 +265,7 @@ def synthetic(
 
 RANDOM = {"gp": "gp_fitted", "gp_ble": "gp_ble", "simplex": "simplex"}
 """The random baseline winds (random_field), each named for the simulator's field it draws (sim.degrade):
-gp       our Gaussian process, the kernel fitted to a day-old forecast's error on ERA5 (BeliefConfig: Matern 5/2 over
+gp       a Gaussian process with the kernel fitted to a day-old forecast's error on ERA5 (BeliefConfig: Matern 5/2 over
          544 km and 1.3 km, Matern 3/2 over 9.1 h)
 gp_ble   BLE's Gaussian process prior (Matern 1/2 over 357 km east and north, 326 Pa, 9.6 h)
 simplex  BLE's simplex noise (OpenSimplex harmonics with BLE's weights and spacings)"""
@@ -254,7 +276,7 @@ def random_field(
     seed: int = 0,
     hours: float = 240.0,
     step_hours: float = 3.0,
-    levels: int = 10,
+    levels: int = 18,
     altitude_km: tuple[float, float] = (14.3, 20.2),
     lat: tuple[float, float] = (-60.0, 60.0),
     resolution_deg: float = 2.5,
@@ -262,7 +284,7 @@ def random_field(
     mean: str = "shear",
     **kernel,
 ) -> Wind:
-    """A random wind, the simplest environment the benchmark offers: a mean profile plus one draw of a random
+    """A random wind: a mean profile plus one draw of a random
     field (RANDOM), at RMS variability_ms per component. Deterministic in `seed`. Not weather: no fronts, no jets,
     no seasons, but smooth in space, altitude and time at the chosen kernel's lengths, so a balloon can steer in it.
 
@@ -270,9 +292,6 @@ def random_field(
              the poles, so the choice of altitude matters; "zero": the random field alone
     kernel   for kind="gp", BeliefConfig fields to change, e.g. horizontal_km=1000, hours=24
     Its forecast is persistence, the field 24 h earlier (the first day holds the first frame)."""
-    from balloongym.sim import degrade
-    from balloongym.sim.config import BeliefConfig
-
     if kind not in RANDOM:
         raise ValueError(f"kind is one of {sorted(RANDOM)}, not {kind!r}")
     if mean not in ("shear", "zero"):

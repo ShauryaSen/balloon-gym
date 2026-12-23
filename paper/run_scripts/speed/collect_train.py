@@ -1,8 +1,8 @@
-"""Setup C training wall time from finished runs: the last 'minutes' in curve.jsonl at 40M transitions, plus sacct node."""
+"""QR-DQN training wall time from finished runs: the last 'minutes' in curve.jsonl at 40M transitions, plus sacct node."""
 import json, glob, os, re, subprocess, sys
 rows = []
-for snap in ["v2", "matched2"]:
-    for d in sorted(glob.glob(f"/share/dean/sps252/balloongym-transfer/{snap}/runs/full-*")):
+for snap in ["runs_a", "runs_b"]:
+    for d in sorted(glob.glob(f"runs/{snap}/runs/full-*")):
         if not os.path.exists(f"{d}/trained.json"):
             continue
         t = json.load(open(f"{d}/trained.json"))

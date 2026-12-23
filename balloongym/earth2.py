@@ -9,7 +9,7 @@ covers generative models (cBottle's CBottle3D), reanalysis (ARCO_ERA5, WB2ERA5, 
     from balloongym import earth2
 
     gen = earth2.generator(ARCO_ERA5(), start=datetime(2022, 7, 1), chunk_hours=168, levels=earth2.MODEL_BAND)
-    env = gym.make("BalloonGym/Reach-v0", wind=gen, wind_every=64, kernel="fit")
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=gen, wind_every=64, kernel="fit")
 
     cbottle = CBottle3D.load_model(CBottle3D.load_default_package(), seed=0).to("cuda")
     gen = earth2.generator(cbottle, start=datetime(2010, 1, 1), chunk_hours=72, levels=earth2.CBOTTLE_LEVELS)
@@ -24,7 +24,7 @@ isothermal layer (22,632 Pa at 11 km, scale height 6.3416 km), exact from 11 to 
     PRESSURE_BAND  50, 70, 100, 125, 150 hPa: 20.6 to 13.6 km, the band on ERA5's pressure levels
     MODEL_BAND     ERA5 model levels 49 to 66, the levels of balloongym's own records (balloongym.era5)
     CBOTTLE_LEVELS 50 and 200 hPa, the only two cBottle levels near the band (20.6 and 11.8 km): a balloon
-                   flying between them sees a straight-line blend, which is the gap stratodiff is built to close
+                   flying between them sees a straight-line blend of the two
 
 Time. Chunk i covers chunk_hours from start + i * chunk_hours, plus the day before it for the persistence
 forecast. A reanalysis or a temporally coherent generator gives real weather sequences. A source that samples
@@ -42,12 +42,12 @@ from collections.abc import Sequence
 import numpy as np
 
 from balloongym import era5
+from balloongym.records import HISTORY_HOURS
 from balloongym.sources import Generator
 
 PRESSURE_BAND = (50, 70, 100, 125, 150)
 MODEL_BAND = tuple(f"{level}k" for level in era5.LEVELS)
 CBOTTLE_LEVELS = (50, 200)
-HISTORY_HOURS = 24.0
 COHERENT = 0.8  # a frame's correlation with the next, below which a chunk is not weather (ERA5 3-hourly: ~0.95+)
 
 
@@ -110,7 +110,7 @@ def generator(source, start: dt.datetime, chunk_hours: float, levels: Sequence[i
               lat: tuple[float, float] = (-80.0, 80.0), every_deg: float = 2.0, check: bool = True, first: int = 0) -> Generator:
     """A balloongym wind source whose chunk i is the source's weather over chunk_hours from start + i * chunk_hours
     (with the day before it). Each chunk is fetched in the background while the one before it is flown.
-    chunk_hours must hold an episode and its margin: 2.5 days for station keeping, about 7 for the others."""
+    chunk_hours must hold an episode and its margin: 2.5 days on the benchmark missions."""
 
     def sample(i: int) -> dict:
         t0 = start + dt.timedelta(hours=i * chunk_hours)

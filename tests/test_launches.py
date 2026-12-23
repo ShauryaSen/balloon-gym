@@ -36,7 +36,7 @@ def regional(wind):
     return winds.Wind(cut(wind.truth), cut(wind.earlier))
 
 
-def _old_draw(seed: int, cfg: M.PilotConfig, wind) -> M.Launch:
+def _old_draw(seed: int, cfg: M.FleetConfig, wind) -> M.Launch:
     """missions.draw before explicit launches, verbatim: the reference the default draw must still match"""
     field = wind.truth
     hours, lat, lon = (np.asarray(a, float) for a in (field.hours, field.lat, field.lon))
@@ -69,8 +69,8 @@ def _same(a, b) -> None:
 # --- defaults ---------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cfg", [M.PilotConfig(), M.PilotConfig(n_balloons=2, n_sites=3, spread_km=100.0),
-                                 M.PilotConfig(episode_hours=24.0, period_hours=6.0, open_hours=2.0)])
+@pytest.mark.parametrize("cfg", [M.FleetConfig(), M.FleetConfig(n_balloons=2, n_sites=3, spread_km=100.0),
+                                 M.FleetConfig(episode_hours=24.0, period_hours=6.0, open_hours=2.0)])
 def test_default_fleet_draw_unchanged(wind, regional, cfg):
     for seed in range(6):
         _same(M.draw(seed, cfg, wind), _old_draw(seed, cfg, wind))
@@ -92,11 +92,11 @@ def test_default_station_launches_unchanged(wind):
 
 def test_unset_parts_keep_the_seeds_draw(wind):
     """Fixing one part leaves every other drawn part as the default draw has it"""
-    base = M.draw(3, M.PilotConfig(), wind)
-    moved = M.draw(3, M.PilotConfig(centre=(2.0, 40.0)), wind)
+    base = M.draw(3, M.FleetConfig(), wind)
+    moved = M.draw(3, M.FleetConfig(centre=(2.0, 40.0)), wind)
     np.testing.assert_array_equal(moved.windows, base.windows)
     np.testing.assert_array_equal(np.asarray(moved.start.altitude_km), np.asarray(base.start.altitude_km))
-    timed = M.draw(3, M.PilotConfig(launch_hours=60.0), wind)
+    timed = M.draw(3, M.FleetConfig(launch_hours=60.0), wind)
     np.testing.assert_array_equal(timed.site_lat, base.site_lat)
     np.testing.assert_array_equal(np.asarray(timed.start.lat), np.asarray(base.start.lat))
 
@@ -106,7 +106,7 @@ def test_unset_parts_keep_the_seeds_draw(wind):
 
 def test_explicit_launch_reproduced(wind):
     launch = ((1.0, 30.0, 16.0), (-2.5, 31.0, 18.5), (0.0, 29.0, 15.2))
-    cfg = M.PilotConfig(n_balloons=3, centre=(0.5, 30.5), formation="explicit", launch=launch, launch_hours=50.0)
+    cfg = M.FleetConfig(n_balloons=3, centre=(0.5, 30.5), formation="explicit", launch=launch, launch_hours=50.0)
     a = M.draw(0, cfg, wind)
     assert (a.lat0, a.lon0) == (0.5, 30.5)
     got = np.stack([np.asarray(a.start.lat), np.asarray(a.start.lon), np.asarray(a.start.altitude_km)], 1)
@@ -116,7 +116,7 @@ def test_explicit_launch_reproduced(wind):
 
 
 def test_launch_in_utc(wind):
-    cfg = M.PilotConfig(launch_utc="2022-07-03T06:00", record_utc="2022-07-01T00:00Z")
+    cfg = M.FleetConfig(launch_utc="2022-07-03T06:00", record_utc="2022-07-01T00:00Z")
     np.testing.assert_allclose(np.asarray(M.draw(0, cfg, wind).start.hours), 54.0)
     assert launches.hour_zero("2022-07") == dt.datetime(2022, 6, 30, tzinfo=dt.timezone.utc)
     assert launches.hour_zero("not-a-record.npz") is None
@@ -129,14 +129,14 @@ def test_hour_zero_from_record_file(tmp_path, wind):
 
 
 def test_colocated_and_launch_centre(wind):
-    cfg = M.PilotConfig(formation="colocated", centre=(0.0, 90.0), launch_centre=(3.0, 93.0))
+    cfg = M.FleetConfig(formation="colocated", centre=(0.0, 90.0), launch_centre=(3.0, 93.0))
     a = M.draw(1, cfg, wind)
     np.testing.assert_allclose(np.asarray(a.start.lat), 3.0, atol=1e-6)
     np.testing.assert_allclose(np.asarray(a.start.lon), 93.0, atol=1e-5)
     assert (a.lat0, a.lon0) == (0.0, 90.0)  # the region stays where it was put
-    centre = M.draw(1, M.PilotConfig(formation="colocated", centre=(0.0, 90.0)), wind)
+    centre = M.draw(1, M.FleetConfig(formation="colocated", centre=(0.0, 90.0)), wind)
     np.testing.assert_allclose(np.asarray(centre.start.lat), 0.0, atol=1e-6)
-    ring = M.draw(1, M.PilotConfig(centre=(0.0, 90.0), launch_centre=(3.0, 93.0)), wind)
+    ring = M.draw(1, M.FleetConfig(centre=(0.0, 90.0), launch_centre=(3.0, 93.0)), wind)
     d = scores.EARTH_RADIUS_KM * np.arccos(np.clip(scores.closeness(np.asarray(ring.start.lat, float), np.asarray(ring.start.lon, float), [3.0], [93.0])[:, 0], -1, 1))
     np.testing.assert_allclose(d, 250.0, rtol=2e-3)
 
@@ -146,7 +146,7 @@ def test_explicit_sites_and_windows_are_scored(wind):
     window at the end of the episode, under the drifting fleet, is per site"""
     base = dict(n_balloons=2, n_sites=2, centre=(0.0, 60.0), formation="colocated", episode_hours=12.0, period_hours=12.0, open_hours=6.0)
     far = scores.offset(0.0, 60.0, 400.0, 0.0)
-    cfg = M.PilotConfig(**base, sites=((0.0, 60.0), (float(far[0]), float(far[1]))), windows=((0.0, 1.0), (6.0, 7.0)))
+    cfg = M.FleetConfig(**base, sites=((0.0, 60.0), (float(far[0]), float(far[1]))), windows=((0.0, 1.0), (6.0, 7.0)))
     mission = M.Mission("targets", cfg).check()
     drawn, flights = M.flights(mission, wind, "drift", [0])
     np.testing.assert_array_equal(drawn[0].windows, [[[0.0, 1.0], [6.0, 7.0]]] * 2)
@@ -156,7 +156,7 @@ def test_explicit_sites_and_windows_are_scored(wind):
     assert hits[0, 0] and not hits[1, 0]
     assert s["visit_fraction"] == hits.mean() and s["visits"] == hits.sum()
 
-    per_site = M.PilotConfig(**base, sites=((0.0, 60.0), (float(far[0]), float(far[1]))), windows=(((0.0, 1.0),), ((11.0, 12.0),)))
+    per_site = M.FleetConfig(**base, sites=((0.0, 60.0), (float(far[0]), float(far[1]))), windows=(((0.0, 1.0),), ((11.0, 12.0),)))
     a = M.draw(0, per_site, wind)
     np.testing.assert_array_equal(a.windows, [[[0.0, 1.0]], [[11.0, 12.0]]])
 
@@ -169,7 +169,7 @@ def test_explicit_sites_and_windows_are_scored(wind):
 
 
 def test_lists_become_hashable_tuples():
-    cfg = M.PilotConfig(n_sites=1, sites=[[1, 2]], windows=[[0, 6]], centre=[0, 10])
+    cfg = M.FleetConfig(n_sites=1, sites=[[1, 2]], windows=[[0, 6]], centre=[0, 10])
     assert cfg.sites == ((1.0, 2.0),) and cfg.windows == ((0.0, 6.0),) and cfg.centre == (0.0, 10.0)
     hash(M.Mission("targets", cfg))
     t = make_task("station_keeping", station=[1, 2], launch=[1, 2, 16])
@@ -181,7 +181,7 @@ def test_lists_become_hashable_tuples():
 
 
 def test_longitude_wraps_on_a_global_record(wind):
-    cfg = M.PilotConfig(n_balloons=2, n_sites=2, centre=(0.0, -0.1), formation="explicit", launch=((0.0, 359.9, 17.0), (0.0, 0.1, 17.0)),
+    cfg = M.FleetConfig(n_balloons=2, n_sites=2, centre=(0.0, -0.1), formation="explicit", launch=((0.0, 359.9, 17.0), (0.0, 0.1, 17.0)),
                         sites=((0.0, 360.05), (0.0, -0.05)), windows=((0.0, 0.5),), episode_hours=12.0, period_hours=12.0, open_hours=6.0)
     a = M.draw(0, cfg, wind)
     assert a.lon0 == pytest.approx(359.9)
@@ -194,12 +194,12 @@ def test_longitude_wraps_on_a_global_record(wind):
 
 
 def test_longitude_wraps_on_a_regional_record(regional):
-    a = M.draw(0, M.PilotConfig(centre=(0.0, 150.0 - 360.0)), regional)
+    a = M.draw(0, M.FleetConfig(centre=(0.0, 150.0 - 360.0)), regional)
     assert a.lon0 == pytest.approx(150.0)
     with pytest.raises(ValueError, match="regional record's longitudes"):
-        M.draw(0, M.PilotConfig(centre=(0.0, 102.0)), regional)  # the 500 km region leaves the record
+        M.draw(0, M.FleetConfig(centre=(0.0, 102.0)), regional)  # the 500 km region leaves the record
     with pytest.raises(ValueError, match="outside the regional record"):
-        M.draw(0, M.PilotConfig(formation="colocated", launch_centre=(0.0, 359.9)), regional)
+        M.draw(0, M.FleetConfig(formation="colocated", launch_centre=(0.0, 359.9)), regional)
 
 
 # --- validation -------------------------------------------------------------------------------------------------
@@ -227,7 +227,7 @@ def test_longitude_wraps_on_a_regional_record(regional):
 ])
 def test_static_checks(settings, match):
     with pytest.raises(ValueError, match=match):
-        M.PilotConfig(**settings).check()
+        M.FleetConfig(**settings).check()
 
 
 @pytest.mark.parametrize("settings, match", [
@@ -241,7 +241,7 @@ def test_static_checks(settings, match):
 ])
 def test_record_checks(wind, settings, match):
     with pytest.raises(ValueError, match=match):
-        M.draw(0, M.PilotConfig(**settings), wind)
+        M.draw(0, M.FleetConfig(**settings), wind)
 
 
 # --- station keeping -----------------------------------------------------------------------------------------

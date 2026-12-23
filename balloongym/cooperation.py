@@ -1,27 +1,19 @@
-"""How much a fleet cooperates: whether the balloons pool what they measure, and whether they plan together.
+"""How much a fleet cooperates when model predictive control flies it: whether its balloons share what they measure,
+and whether they plan together.
 
-Two switches on a fleet task (`make_task(..., belief=, planning=)`; the Gymnasium env's `belief=`):
+Two settings of balloongym.tasks.make_task, for several balloons on one task:
 
-    belief    "shared"  every balloon's readings go into one belief that every balloon uses (the simulator's
-                        fleet, and the default)
-              "own"     each balloon's belief is the forecast corrected by its own readings only
-    planning  "joint"   the reference MPC plans every balloon's climbs together against the fleet's objective, so
-                        a coupled objective (the station is held if any balloon is on it; a waypoint is visited
-                        if any balloon reaches it) is planned as one thing (the default)
-              "own"     each balloon plans its own climbs alone, as if it were the only balloon, against the same
-                        objective: N copies of the single-balloon controller flying side by side
+    sharing   "shared"        every balloon's readings correct one forecast that all of them use
+              "private"       each balloon corrects the forecast from its own readings only
+    planning  "joint"         one plan for the whole fleet against the fleet's score, so balloons can divide the work
+              "independent"   each balloon plans alone, as if it were the only one
 
-Positions are known to every balloon in every mode: the observation's offset to the other balloons, and which
-waypoints are already visited. "shared" + "joint" is the simulator's own fleet.mpc, unchanged. The other three
-are built here from the simulator's planner (fleet.plan) and beliefs, one balloon at a time:
+Every balloon knows where the others are in all four combinations. With both "private" and "independent" the fleet is N
+copies of the single-balloon controller. The gap from there to "shared" and "joint" is what cooperation is worth, and
+the two mixed combinations split it between sharing measurements and planning together.
 
-    own belief, joint planning     balloon i plans the whole fleet with its own belief and flies its own row
-    shared belief, own planning    balloon i plans itself alone with the fleet's belief
-    own belief, own planning       N independent balloons: no cooperation at all
-
-The gap between "shared"/"joint" and "own"/"own" is what cooperation is worth on a task; the two mixed modes
-split it into the part from pooling measurements and the part from planning together. A learned policy sees
-the belief switch only: with "own", each balloon's observation is built from its own readings.
+A learned policy responds to `sharing` only: with "private" its observation is built from its own readings. The code
+stores "private" and "independent" as "own".
 """
 
 from __future__ import annotations
@@ -37,7 +29,7 @@ from balloongym.sim.controllers import Controller
 from balloongym.sim.dynamics import State
 from balloongym.sim.fleet import Mission, mpc, plan, reached
 
-BELIEFS = ("shared", "own")
+SHARING = ("shared", "own")
 PLANNING = ("joint", "own")
 
 
@@ -58,7 +50,7 @@ def _row(tree, i: int):
 
 class Memory(NamedTuple):
     previous: jax.Array  # (N, horizon) each balloon's last plan for itself, shifted by one move
-    readings: Any  # one shared Readings, or stacked (N, ...) with "own" belief
+    readings: Any  # one shared Readings, or stacked (N, ...) with "own" sharing
     visited: jax.Array  # (K,)
 
 
@@ -80,9 +72,9 @@ class _SharedStationBelief(NamedTuple):
 
 def fleet_mpc(balloon: BalloonConfig, planner: PlannerConfig, belief: Any, objective: str, mission: Mission, n_winds: int,
               n_moves: int, radius_km: float, learns: bool = True, sharing: str = "shared", planning: str = "joint") -> Controller:
-    """The reference MPC for a fleet in any of the four modes; "shared"/"joint" is fleet.mpc itself"""
-    if sharing not in BELIEFS or planning not in PLANNING:
-        raise ValueError(f"belief is one of {BELIEFS} and planning one of {PLANNING}")
+    """Model predictive control for a fleet in any of the four combinations; "shared" with "joint" is fleet.mpc itself"""
+    if sharing not in SHARING or planning not in PLANNING:
+        raise ValueError(f"sharing is one of {SHARING} and planning one of {PLANNING}")
     n, k = mission.starts.lat.shape[0], mission.targets_lat.shape[0]
     own = sharing == "own"
     if not own and n > 1 and isinstance(belief, KernelBelief):

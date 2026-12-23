@@ -3,8 +3,7 @@
 python scripts/transfer_train.py --source era5 --seed 1 --out runs/era5-s1 \
     --train records/era5_train/*.npz --valid records/era5_val/*.npz
 
-Training and validation files use the BalloonGym wind record format. A file contains
-one contiguous weather window. Partial validation panels are supported for pilots.
+Training and validation files use the BalloonGym wind record format. A file contains one contiguous weather window.
 """
 import argparse
 import hashlib
@@ -21,10 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from balloongym import make_task, records, wind
 from balloongym.env import TRAIN_SEED_OFFSET
-from balloongym.sim.qrdqn import QRConfig
-from balloongym.train import VALIDATION_SEED_OFFSET, train_transfer, transfer_seeds
-
-SETUP_C = QRConfig(layers=3, hidden=256, learning_rate=5e-5)
+from balloongym.policies import save_policy
+from balloongym.train import SETUP_C, VALIDATION_SEED_OFFSET, train_transfer, transfer_seeds
 
 
 def describe(path, valid):
@@ -122,11 +119,10 @@ def main(argv=None):
     (a.out / "config.json").write_text(json.dumps(SETUP_C._asdict()))
 
     def checkpoint(name, params):
-        tmp = a.out / f".params_{name}.npz"
-        np.savez(tmp, **{f"{i}_{j}": x for i, layer in enumerate(params) for j, x in enumerate(layer)})
-        tmp.replace(a.out / f"params_{name}.npz")
+        save_policy(a.out / f"params_{name}.npz", params)
 
-    print(f"{a.source} seed {a.seed}, {len(training)} training and {len(validation)} validation records on {manifest['device']}", flush=True)
+    print(f"{a.source} seed {a.seed}, {len(training)} training and {len(validation)} validation records "
+          f"on {manifest['device']}", flush=True)
     with (a.out / "curve.jsonl").open("x") as output:
         def log(row):
             print(json.dumps(row, allow_nan=False), file=output, flush=True)

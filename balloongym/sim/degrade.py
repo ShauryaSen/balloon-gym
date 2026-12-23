@@ -1,25 +1,15 @@
-"""Copies of the true wind, each wrong in one way: the fidelity experiment (decisions 49 and 53)
+"""Changed copies of a wind field: seen through fewer levels, frames or grid points, or with an error taken off
 
-A copy is what the controller plans on; the balloon still flies in the truth. Each copy changes one property
-and leaves everything else as it was, so a drop in the score has one cause.
-
-Every copy keeps the truth's grid, so the planner, the belief and every compiled function see the same shapes
-whatever the copy is. Coarsening an axis keeps every k-th grid point along it and fills the points between by
-a straight line from the kept ones. That is exactly what wind_at would read from a grid holding only the kept
-points, since wind_at itself blends linearly, so "keep 1 point in k" is the same thing as "a grid k times
-coarser".
-
-Two kinds of copy:
+Every copy keeps the field's grid. Coarsening an axis keeps some of its points and fills the rest by a straight line
+between them, which is exactly what wind_at reads from a grid holding only the kept points.
 
     coarser     levels(n)        keep n altitude levels, both ends of the band and evenly spaced between
                 frames(k)        keep every k-th frame in time; k = None freezes the first frame
                 grid(k)          keep every k-th grid point in latitude and longitude
     wrong       offset(...)      one wind vector taken off everywhere, the same or ramping with altitude
-                random(...)      a smooth random field taken off, the pilot's GP or the same at every altitude
+                random(...)      a smooth random field taken off, varying with altitude or not
                 persistence      the truth as it was 24 h earlier, stored in the record itself
-
-Every "wrong" copy is scaled to one size, written as a multiple of a day-old forecast's error: the RMS of the
-persistence error in the launch band, the one real error among them.
+                error_model(...) one of ERROR_MODELS, scaled to a chosen size
 """
 
 import dataclasses
@@ -60,10 +50,8 @@ def _resample(uv: jax.Array, axis: int, coordinate: jax.Array, keep: jax.Array) 
 def levels(truth: WindField, n: int) -> WindField:
     """The truth seen through n of its altitude levels.
 
-    The kept levels always include the top and the bottom of the band and are spaced evenly between, because
-    which levels are kept matters as much as how many: two levels at the ends of the band and two adjacent
-    ones in the middle are both "two levels", and they lose very different amounts (docs/fidelity-design).
-    One level is the wind averaged over the band, the same at every altitude: nothing to steer between.
+    The kept levels always include the top and the bottom of the band, with the rest at approximately evenly spaced
+    indices between. One level is the wind averaged over the band, the same at every altitude.
     """
     n_alt = truth.altitude_km.shape[0]
     if n >= n_alt:
@@ -76,7 +64,7 @@ def levels(truth: WindField, n: int) -> WindField:
 
 def frames(truth: WindField, k: int | None) -> WindField:
     """The truth seen through every k-th frame, blended linearly in time between them; k = None is the first
-    frame held for ever, a wind model that knows the weather at launch and nothing of how it changes"""
+    frame held for ever"""
     if k is None:
         return truth._replace(uv=jnp.broadcast_to(truth.uv[:1], truth.uv.shape))
     if k <= 1:
@@ -114,9 +102,7 @@ def offset(truth: WindField, key: jax.Array, size: float, by_altitude: bool) -> 
 
     The vector points in a direction drawn from the key, and is sqrt(2) * size long, so its RMS per component
     is exactly `size`. With `by_altitude` it ramps from minus that vector at the bottom of the band to plus it
-    at the top: the same size, but now it changes the differences between levels, which a uniform offset
-    leaves untouched. That contrast is the sharpest test of the hypothesis that the balloon steers on the
-    differences between levels.
+    at the top: the same size, but it changes the differences between levels, which a uniform offset leaves alone.
     """
     angle = jax.random.uniform(key, maxval=2 * jnp.pi)
     vector = jnp.sqrt(2.0) * size * jnp.stack([jnp.cos(angle), jnp.sin(angle)])  # (2,)
@@ -127,8 +113,7 @@ def offset(truth: WindField, key: jax.Array, size: float, by_altitude: bool) -> 
 def random(truth: WindField, key: jax.Array, kernel: BeliefConfig, size: float, by_altitude: bool) -> WindField:
     """The truth with one smooth random field taken off, of RMS `size` per component on average.
 
-    With `by_altitude` it is the pilot's error: the GP with the fitted kernel, related across about 1.3 km in
-    altitude. Without, the same field with an altitude lengthscale far longer than the band, so every level
+    With `by_altitude` it is the GP with the given kernel. Without, the same field with an altitude lengthscale far longer than the band, so every level
     gets the same error at a given place and time and the differences between levels are left alone.
     """
     shaped = dataclasses.replace(kernel, sigma=size, altitude_km=kernel.altitude_km if by_altitude else FLAT_KM)
@@ -136,26 +121,19 @@ def random(truth: WindField, key: jax.Array, kernel: BeliefConfig, size: float, 
 
 
 def persistence(truth: WindField, earlier: WindField) -> WindField:
-    """The truth as it was 24 h earlier: a persistence forecast, the one error here that real weather made.
-
-    `earlier` is the record's own forecast field (wind.load_record(path, "forecast_")), which the record
-    builder fills from the frames 24 h before each of the truth's, so even the first day has one.
-    """
+    """The truth as it was 24 h earlier: `earlier`, the record's own forecast field (wind.load_record(path, "forecast_"))"""
     return truth._replace(uv=earlier.uv)
 
 
-# --- forecast errors as people build them (2026-11-18) ---------------------------------------------------------
+# --- forecast-error models ---------------------------------------------------------------------------------------
 #
-# Each is an error field with the shape a published simulator or our own gives it, scaled to a chosen size: the
-# RMS per component over the launch band, as error_size measures persistence. The shape is the model's; the size
-# is the experiment's, swept, so a loss can be put down to the shape at equal size.
+# Each draws an error field with its own shape, scaled to a chosen RMS per component over the launch band.
 
 KM_PER_DEG_LON, KM_PER_DEG_LAT = 111.32, 110.57
-"""Flat km from degrees, taken at the equator: the launch band is within 10 degrees of it (cos 10 = 0.985);
-BLE also measures its noise in flat km from the station (assumed adequate)"""
+"""Flat km from degrees, taken at the equator: the launch band is within 10 degrees of it (cos 10 = 0.985)"""
 
 # BLE's simplex noise, balloon_learning_environment/env/simplex_wind_noise.py (google/balloon-learning-environment,
-# read 2026-11-18): five harmonics per component, each (weight, km east, km north, Pa, hours) between grid points
+# Apache-2.0): five harmonics per component, each (weight, km east, km north, Pa, hours) between grid points
 BLE_SIMPLEX = {
     "u": ((0.1445, 702.269, 2116.987, 2587.802, 245.0), (0.2766, 1483.570, 752.124, 646.208, 16.39),
           (0.2627, 276.810, 147.040, 587.702, 3.836), (0.2137, 10214.525, 1512.216, 965.629, 41.780),
@@ -165,14 +143,14 @@ BLE_SIMPLEX = {
           (0.1066, 3663.291, 232.023, 7499.741, 225.0)),
 }
 
-# BLE's GP over the forecast's error, balloon_learning_environment/env/wind_gp.py (read 2026-11-18): Matern 1/2
+# BLE's GP over the forecast's error, balloon_learning_environment/env/wind_gp.py: Matern 1/2
 # over the joint scaled distance of (km east, km north, Pa, hours)
 BLE_GP_SCALES = (357.0, 357.0, 326.0, 34560.0 / 3600.0)
 
 
 def pressure_pa(altitude_km: jax.Array) -> jax.Array:
     """The standard atmosphere's pressure in its isothermal layer, 11 to 20 km: 22,632 Pa at 11 km, scale height
-    6.3416 km (ISO 2533). Our band is 14.3 to 20.2 km; the top 0.2 km is past the layer (assumed negligible)"""
+    6.3416 km (ISO 2533). Our band is 14.3 to 20.2 km; the top 0.2 km is just past the layer"""
     return 22632.0 * jnp.exp(-(jnp.asarray(altitude_km) - 11.0) / 6.3416)
 
 
@@ -228,8 +206,7 @@ def ble_gp_error(truth: WindField, key: jax.Array, n_features: int = 512) -> jax
 
 
 def fitted_gp_error(truth: WindField, key: jax.Array, kernel: BeliefConfig) -> jax.Array:
-    """A draw of our own GP, the kernel fitted to a day-old forecast's error on ERA5 (BeliefConfig): the
-    forecast error every sweep before this one was built with"""
+    """A draw of the GP whose kernel was fitted to a day-old forecast's error on ERA5 (BeliefConfig)"""
     return error_draws(kernel, key, truth, 1)[0]
 
 
@@ -264,14 +241,12 @@ def error_size(truth: WindField, earlier: WindField, lat_band: tuple[float, floa
 
 
 def errors(truth: WindField, copy: WindField, lat_band: tuple[float, float]) -> dict:
-    """How wrong a copy is, in the launch band, measured two ways before anything is flown:
+    """How wrong a copy is, in the launch band, measured two ways:
 
         wind_error_ms               RMS per component of the copy's wind minus the truth's
-        level_difference_error_ms   the same for the differences between adjacent levels: what the balloon
-                                    steers on, by the central hypothesis
+        level_difference_error_ms   the same for the differences between adjacent levels
 
-    The primary test ranks the copies by each and asks which ranking control loss follows. The seam column is
-    left out, since it repeats the first."""
+    The seam column is left out, since it repeats the first."""
     rows = (truth.lat >= lat_band[0]) & (truth.lat <= lat_band[1])
     wrong = (copy.uv - truth.uv)[:, :, rows, :-1]
     steer = wrong[:, 1:] - wrong[:, :-1]  # the change in each level-to-level difference
@@ -285,7 +260,7 @@ COPIES = ("truth", "levels", "frames", "grid", "offset", "offset_altitude", "ran
 
 def copy(name: str, truth: WindField, key: jax.Array, kernel: BeliefConfig, size: float, earlier: WindField | None = None,
          lat_band: tuple[float, float] = (-10.0, 10.0)) -> WindField:
-    """A copy by its name, as a cell and a row write it: "truth", "levels:9", "frames:4", "frames:frozen",
+    """A copy by its name: "truth", "levels:9", "frames:4", "frames:frozen",
     "grid:2", "offset", "offset_altitude", "random", "random_altitude" or "persistence". `size` is in m/s and
     only the wrong copies read it"""
     kind, _, setting = name.partition(":")

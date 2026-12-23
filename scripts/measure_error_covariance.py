@@ -1,7 +1,6 @@
-"""Measure how a day-old forecast's error is correlated across space, altitude and time, from the records
-themselves, with no kernel shape assumed: K learned from past forecast errors (2026-11-18)
+"""Measure how a day-old forecast's error is correlated across space, altitude and time, with no kernel shape assumed.
 
-    uv run scripts/measure_error_covariance.py records/era5_tropics_2020-05-16_l18_1h.npz ... --out results/error-covariance.json
+    python scripts/measure_error_covariance.py era5_tropics_*_l18_1h.npz --out error-covariance.json
 
 The error is the truth minus the record's forecast (the truth 24 h earlier), less its mean at each level. For each
 displacement, the correlation is the mean product of the error at a point and at the displaced point, over every
@@ -12,19 +11,18 @@ point in the launch band, divided by the mean square error there:
                      at the first point: along (within 30 degrees of the wind or against it) or across (within 30
                      degrees of square to it)
     up, down         a number of levels, at each level, so the reach above and below can differ
-    time             a number of frames later, same place and level, reported in hours. Caution: the forecast
-                     is the truth 24 h earlier, so the errors 24 h apart share one field with opposite signs
-                     and anticorrelate by construction; a weather model's errors would not
+    time             a number of frames later, same place and level, reported in hours. The forecast is the truth
+                     24 h earlier, so errors 24 h apart share one field with opposite signs and anticorrelate by
+                     construction; a weather model's errors would not
     u with v         the east error at a point with the north error at the displaced point, same offsets as east
 
-Correlations are vector ones, u and v pooled, except u with v. Each record gives one set; the output keeps every
-record's set, so the spread across weeks is the variance (measured, not assumed).
+Correlations pool u and v, except u with v. The output keeps one set per record, so the spread across records can be
+read from it.
 
---copy measures a simulator copy's error instead (truth minus the copy, balloongym.sim.degrade.copy, with --size in
-m/s for the error models), for the readings-on fidelity sweep (2026-11-18): each copy's belief gets the K of its
-own error. Copies that keep only some levels have no error at the kept ones, where a correlation is 0 / 0, so
-the output also carries `level_cov`, the level-by-level covariance per component (bottom to top), which keeps
-each level's own error size. --skip-direction leaves out the along/across part, which no fit reads.
+--copy measures a degraded wind's error instead (truth minus balloongym.sim.degrade.copy, with --size in m/s for the
+error models). A level the copy keeps has no error, where a correlation is 0 / 0, so the output also carries
+`level_cov`, the level-by-level covariance per component (bottom to top). --skip-direction leaves out the
+along/across part, which no fit reads.
 """
 
 import argparse
@@ -125,7 +123,7 @@ def measure(path: str, copy: str | None = None, size: float = 0.0, key: int = 0,
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("records", nargs="+")
-    ask.add_argument("--out", default="results/error-covariance.json")
+    ask.add_argument("--out", required=True)
     ask.add_argument("--copy", help="measure this copy's error (balloongym.sim.degrade.copy) instead of the day-old forecast's")
     ask.add_argument("--size", type=float, default=0.0, help="the copy's size in m/s, for the error models")
     ask.add_argument("--skip-direction", action="store_true")

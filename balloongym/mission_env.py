@@ -1,4 +1,4 @@
-"""The Gymnasium interface to the two fleet missions, area coverage and targeted observation.
+"""The two fleet missions, area coverage and targeted observation, as Gymnasium environments.
 
     import gymnasium as gym
     import balloongym  # registers the environments
@@ -8,91 +8,103 @@
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
     obs, info = env.reset(options={"launch": 7})              # launch seed 7, as balloongym.evaluate flies it
 
-The environment is missions.make_env's, stepped one decision at a time:
-
-    observation  (n_balloons, features) float32, one row per balloon, as missions.make_env's docstring lists them,
-                 clipped to +-OBS_BOUND (gym_env's). features = env.unwrapped.core.obs_size(levels)
-    action       (n_balloons,) in [-1, 1]: each balloon's climb for the next decision, through missions.rate with
-                 u = artanh(a). With action "rate" (the reference) that is a * the climb cap (1.1 km per 3 h), as
-                 balloongym.evaluate flies a policy function; with "target" it picks an altitude across the band
-    step         one decision (decide_minutes, 60 in the reference): the balloons fly 3 min steps of the true wind
-    reward       the decision's increment of the headline score (coverage, or visit_fraction), so an episode's
-                 return equals the headline balloongym.evaluate reports for the same launch (up to float32 sums)
-    end          truncated after the episode's decisions (48 in the reference); never terminated
-    info         "score" (the headline so far) and "launch" (the seed); at the end every mission metric
-                 (missions.METRICS: coverage, ever_covered, overlap; or visit_fraction, visits, sites_seen)
-    memory       reset() clears the fleet's reading buffer and takes the first readings at the launch
+    action       (n_balloons,) in [-1, 1], every hour: each balloon's climb rate as a share of the 1.1 km per 3 h cap;
+                 with the setting action="target", an altitude from the bottom of the band to the top
+    observation  (n_balloons, features), one row per balloon; balloongym.fleet_features names the columns
+    reward       what the hour added to the score, so an episode's return is its score; or your own `reward`
+    info         score         the score so far (area coverage's `coverage`, targeted observation's `visit_fraction`)
+                 launch        the launch seed
+                 lat, lon, altitude_km   each balloon's position
+                 hours         the time, in hours into the wind record
+                 region        (lat, lon) of the region's centre, from reset() only
+                 sites         targeted observation: (sites, 2) lat, lon, from reset() only
+                 windows       targeted observation: (sites, windows, 2) opening and closing times on the clock of
+                               `hours`, from reset() only
+                 and at the episode's end every metric balloongym.evaluate reports (missions.METRICS)
+    end          truncated after 48 h; never terminated
 
 Keyword arguments to gym.make:
 
-    wind         "synthetic" (default, no download), a path to a record (.npz), a balloongym.wind.Wind, or a
-                 split or month name (balloongym.records)
-    wind_seed    which synthetic field
-    launches     how many training launches reset() draws from (default 256, seeds from env.TRAIN_SEED_OFFSET)
+    wind         "synthetic" (default, no download); "gp", "gp_ble" or "simplex", a random wind (balloongym.wind.random_field);
+                 a path to a record (.npz); a balloongym.wind.Wind; a month or split of balloongym.records; a list of
+                 these, flown in turn; or a balloongym.sources.WindSource, e.g. a Generator around a generative model
+    wind_seed    which synthetic or random wind
+    wind_every   with a list or a generator: episodes flown in one wind before moving to the next (64)
+    launches     how many training launches reset() draws from (256)
     seeds        the launch seeds reset() draws from, in place of the training launches
-    config       a balloongym.Config (or a path to a saved one) for this mission; else the reference
-    any setting  of the mission's configuration, e.g. n_balloons=2, decide_minutes=30 (Config.replace)
+    reward       a JAX function of a dict, in place of the default reward (missions.make_env lists what it holds)
+    config       a balloongym.Config, or the path of a saved one; default the reference configuration
+    any setting  of missions.FleetConfig or missions.Mission, e.g. n_balloons=2, physics="powered", window_hours=3
+
+Each step is one compiled JAX call. To step many environments at once use gym.make_vec (balloongym.mission_vector_env)
+or the pure functions of missions.make_env.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
 import jax
-import jax.numpy as jnp
 import numpy as np
 from gymnasium import spaces
 
 from balloongym import missions, records
-from balloongym import wind as winds
-from balloongym.config import FLEET, Config, config, reference
+from balloongym.config import Config, reference
 from balloongym.env import TRAIN_SEED_OFFSET
-from balloongym.gym_env import OBS_BOUND
-
-
-def _wind(wind, seed: int) -> winds.Wind:
-    if isinstance(wind, winds.Wind):
-        return wind
-    if wind == "synthetic":
-        return winds.synthetic(seed)
-    if isinstance(wind, (str, Path)) and records.months(str(wind)) is None:
-        return winds.load(str(wind))
-    return records.open_wind("area_coverage", str(wind))[0]
+from balloongym.gym_env import OBS_BOUND, check_action, positions, wind_source
+from balloongym.sources import WindSource
+from balloongym.wind import Wind
 
 
 class MissionGymEnv(gym.Env):
     metadata = {"render_modes": []}
 
-    def __init__(self, task: str = "area_coverage", wind: str | winds.Wind = "synthetic", wind_seed: int = 0, launches: int = 256,
-                 seeds=None, config: Config | str | Path | None = None, render_mode: str | None = None, **settings: Any):
-        if task not in FLEET:
-            raise ValueError(f"task is one of {tuple(FLEET)}, not {task!r}")
-        base = reference(task) if config is None else (config if isinstance(config, Config) else _load(config))
-        if base.mission != task:
-            raise ValueError(f"the configuration is {base.mission}'s, not {task}'s")
-        if "weather" not in settings:  # what this environment flies, for its configuration's record
-            settings["weather"] = f"synthetic:{wind_seed}" if isinstance(wind, str) and wind == "synthetic" else (
-                Path(wind).name if isinstance(wind, (str, Path)) else "user")
-        self.config = base.replace(**settings)
+    def __init__(self, task: str = "area_coverage", wind: str | Path | Wind | WindSource | list | tuple = "synthetic", wind_seed: int = 0,
+                 wind_every: int = 64, launches: int = 256, seeds=None, reward: Callable[[dict[str, Any]], Any] | None = None,
+                 config: Config | str | Path | None = None, render_mode: str | None = None, **settings: Any):
+        if render_mode is not None:
+            raise ValueError("the fleet missions have no rendering: leave render_mode out")
+        if wind_every < 1:
+            raise ValueError("wind_every is at least 1")
+        if config is None:
+            base = reference(task)
+            day = records.day_of_year(wind) if isinstance(wind, str) else None
+            if day is not None:
+                settings.setdefault("day_of_year", day)
+        else:
+            base = config if isinstance(config, Config) else Config.load(config)
+        if base.mission != task or task not in missions.FLEET:
+            raise ValueError(f"the configuration is {base.mission}'s; this environment flies {task!r}, one of {tuple(missions.FLEET)}")
+        self.source, self.wind_every, self._episodes = wind_source(wind, wind_seed), wind_every, 0
+        name = f"{wind}:{wind_seed}" if wind == "synthetic" else self.source.label
+        self.config = base.replace(**{"weather": Path(name).name, **settings})
         self.mission = self.config.build()
-        self.core = missions.make_env(self.mission)
-        self.wind = _wind(wind, wind_seed)
+        self.core = missions.make_env(self.mission, reward)
         self.seeds = tuple(int(s) for s in seeds) if seeds is not None else tuple(range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + launches))
         if not self.seeds:
             raise ValueError("at least one launch seed")
-        self.render_mode = render_mode
-        self.levels = jnp.asarray(self.wind.earlier.altitude_km)
+        self._fly_in(self.source.first())
         n = self.mission.cfg.n_balloons
-        size = self.core.obs_size(int(self.levels.shape[0]))
-        self.observation_space = spaces.Box(-OBS_BOUND, OBS_BOUND, (n, size), np.float32)
+        self.observation_space = spaces.Box(-OBS_BOUND, OBS_BOUND, (n, self.core.obs_size(len(self.levels))), np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, (n,), np.float32)
         self._reset = jax.jit(self.core.reset)
-        self._advance = jax.jit(self.core.advance)
+        self._advance = jax.jit(self.advance)
         self._metrics = jax.jit(self.core.metrics)
-        self._launches: dict[int, missions.Launches] = {}
         self._state = None
+
+    def _fly_in(self, wind: Wind) -> None:
+        self.wind, self.forecast = wind, missions.seen_forecast(self.mission, wind)
+        self.levels = self.forecast.altitude_km
+        self._launches: dict[int, missions.Launches] = {}
+
+    def count_episode(self) -> None:
+        """Count an episode, moving to the source's next wind first when wind_every have been flown in this one"""
+        if self.source.rotates and self._episodes and self._episodes % self.wind_every == 0:
+            self._fly_in(self.source.next())
+        self._episodes += 1
 
     def launch(self, seed: int) -> missions.Launches:
         """Launch `seed` in the environment's wind, as balloongym.evaluate draws it"""
@@ -101,43 +113,42 @@ class MissionGymEnv(gym.Env):
             self._launches[seed] = missions.take(stacked, 0)
         return self._launches[seed]
 
-    def _obs(self, obs) -> np.ndarray:
-        return np.clip(np.asarray(obs, np.float32), -OBS_BOUND, OBS_BOUND)
-
-    def _info(self) -> dict[str, Any]:
-        values = self._metrics(self._current, self._state)
-        return {"score": float(values[missions.HEADLINE[self.mission.task]]), "launch": self._seed}
+    def advance(self, truth, forecast, launch, state, action):
+        """core.advance for an action in [-1, 1] per balloon"""
+        rate = missions.action_rate(self.mission, action, state.balloons.altitude_km, forecast.altitude_km)
+        return self.core.advance(truth, forecast, launch, state, rate)
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         """(obs, info). options={"launch": s} flies launch seed s; otherwise one drawn from the environment's seeds"""
         super().reset(seed=seed)
-        if options and "launch" in options:
-            self._seed = int(options["launch"])
-        else:
-            self._seed = self.seeds[int(self.np_random.integers(len(self.seeds)))]
+        self.count_episode()
+        drawn = self.seeds[int(self.np_random.integers(len(self.seeds)))]
+        self._seed = int((options or {}).get("launch", drawn))
         self._current = self.launch(self._seed)
-        obs, self._state = self._reset(self.wind.truth, self.wind.earlier, self._current)
-        return self._obs(obs), self._info()
-
-    def rates(self, action) -> jax.Array:
-        """Each balloon's climb rate (km/h) for an action in [-1, 1]"""
-        a = jnp.clip(jnp.asarray(np.asarray(action), jnp.float32).reshape(-1), -1.0, 1.0)
-        if self.mission.action == "rate":
-            return self.mission.rate_cap * a  # missions.rate of artanh(a), exactly
-        return missions.rate(self.mission, jnp.arctanh(a), self._state.balloons.altitude_km, self.levels)
+        obs, self._state = self._reset(self.wind.truth, self.forecast, self._current)
+        return clipped(obs), {"score": 0.0, "launch": self._seed, **positions(self._state), **place(self.mission, self._current)}
 
     def step(self, action):
         if self._state is None:
             raise RuntimeError("call reset() before step()")
         if int(self._state.move) >= self.mission.n_decisions:
             raise RuntimeError("the episode has ended: call reset()")
-        obs, self._state, reward, _ = self._advance(self.wind.truth, self.wind.earlier, self._current, self._state, self.rates(action))
+        action = check_action(action, self.action_space.shape, discrete=False).astype(np.float32)
+        obs, self._state, reward, _ = self._advance(self.wind.truth, self.forecast, self._current, self._state, action)
+        values = {k: float(v) for k, v in self._metrics(self._current, self._state).items()}
         truncated = int(self._state.move) >= self.mission.n_decisions
-        info = self._info()
-        if truncated:
-            info.update({k: float(v) for k, v in self._metrics(self._current, self._state).items()})
-        return self._obs(obs), float(reward), False, truncated, info
+        info = {"score": values[missions.HEADLINE[self.mission.task]], "launch": self._seed, **positions(self._state)}
+        return clipped(obs), float(reward), False, truncated, {**info, **(values if truncated else {})}
 
 
-def _load(path) -> Config:
-    return config(Path(path))
+def clipped(obs) -> np.ndarray:
+    return np.clip(np.asarray(obs, np.float32), -OBS_BOUND, OBS_BOUND)
+
+
+def place(mission: missions.Mission, launch: missions.Launches) -> dict[str, np.ndarray]:
+    """reset()'s info on where a launch's mission is; `launch` may be a stack, one launch per environment"""
+    out = {"region": np.stack([launch.lat0, launch.lon0], -1)}
+    if mission.task == "targets":
+        out["sites"] = np.stack([launch.site_lat, launch.site_lon], -1)
+        out["windows"] = np.asarray(launch.windows) + np.asarray(launch.start.hours)[..., 0, None, None, None]
+    return out

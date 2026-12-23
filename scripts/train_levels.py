@@ -1,23 +1,17 @@
-"""Train BLE's QR-DQN on station keeping and score it (decision 57)
+"""Train QR-DQN on station keeping in a degraded copy of a record's wind, and score it in the wind itself.
 
-    uv run --extra gpu scripts/train_qrdqn.py --record records/era5_tropics_jul2021_l18_1h.npz --seed 0 --out results/qrdqn/seed0
+    python scripts/train_levels.py --record era5_tropics_2021-07_l18_1h.npz --copy levels:6 --seed 0 --out runs/levels6-0
 
-Trains on missions from seeds 100,000 up, checks itself on 64 validation missions (seeds 200,000 up) every
---eval-every vector steps, and at the end flies the 32 test missions (seeds 0 to 31, the sweep's). Writes
-curve.jsonl (mean reward, loss, validation time within 50 km, as training goes), params.npz (the last and the
-best-on-validation weights) and test.json (time within 50 km per test seed, for the best-on-validation weights,
-so the test seeds never choose anything).
+--copy names a degradation (balloongym.sim.degrade.copy), with an error model's size in m/s after an @, as "simplex@2".
+The training wind is the copy, and its forecast is the copy minus the real forecast's error, so the forecast error is
+the same in every copy and only the wind differs. Without --copy the policy trains in the record's own wind.
 
---copy trains inside a simulator copy instead (the RL fidelity sweep, 2026-11-18): the training wind is the copy
-(balloongym.sim.degrade.copy; error models as "simplex@2", size in m/s), its forecast is the copy with the real
-day-old forecast's error laid on it (copy - (truth - truth 24 h earlier)), so the forecast-error process is the
-same in every copy and the same as in the real world, and only the wind differs, as BLE builds its simulator
-(forecast = simulated wind + an error field). Readings come from the copy. Checkpoints are chosen on validation
-missions flown inside the copy, as someone with only the simulator would; validation in the real wind is logged
-alongside (validation_real_twr50) and chooses nothing. The test flies in the real wind with the real forecast.
+Training missions are seeds 100,000 up. Every --eval-every vector steps the policy flies 64 validation missions (seeds
+200,000 up) in the training wind, which choose the checkpoint; their score in the record's wind is logged beside it.
+At the end the chosen weights fly the test missions, seeds 0 to 31, in the record's wind.
 
-Every QRConfig field can be overridden, e.g. --set learning_rate=1e-4 --set envs=256; each override is written
-into curve.jsonl's first line, so a run says what it was.
+Writes curve.jsonl (settings, then reward, loss and validation time within 50 km), params_last.npz, params_best.npz and
+test.json (time within 50 km per test seed). Any QRConfig field can be set, e.g. --set learning_rate=1e-4 --set envs=256.
 """
 
 import argparse

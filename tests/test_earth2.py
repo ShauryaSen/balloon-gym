@@ -60,7 +60,7 @@ def test_an_earth2studio_source_flies_every_task():
     source = Source()
     gen = earth2.generator(source, START, chunk_hours=168.0, levels=earth2.PRESSURE_BAND)
     for name, kwargs in (("StationKeeping", {"n_moves": 10}), ("Reach", {"distance_km": 1000.0, "n_moves": 3})):
-        env = gym.make(f"BalloonGym/{name}-v0", wind=gen, wind_every=1, task_kwargs=kwargs)
+        env = gym.make(f"BalloonGym/{name}-v0", wind=gen, wind_every=1, **kwargs)
         for i in range(2):
             env.reset(seed=i)
             env.step(env.action_space.sample())
@@ -100,6 +100,6 @@ def test_a_prognostic_models_forecast_is_wind():
     model = Prognostic()
     gen = earth2.prognostic_generator(model, START, chunk_hours=168.0, levels=earth2.PRESSURE_BAND,
                                       initial=lambda t: (None, None))
-    env = gym.make("BalloonGym/Reach-v0", wind=gen, wind_every=1, task_kwargs={"distance_km": 1000.0, "n_moves": 3})
+    env = gym.make("BalloonGym/Reach-v0", wind=gen, wind_every=1, distance_km=1000.0, n_moves=3)
     env.reset(seed=0)
     env.step(env.action_space.sample())

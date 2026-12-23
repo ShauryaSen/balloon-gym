@@ -1,10 +1,7 @@
-"""A learned controller for one balloon or a fleet: PPO with one policy shared by every balloon (decision 50)
+"""PPO with one policy shared by every balloon, for the simulator's fleet objectives (sim.fleet)
 
-What it is. Every balloon runs the same small network on its own observation and picks its own climb; the
-network is trained by PPO (Schulman et al. 2017) on the fleet's one team reward. A shared policy with each
-agent acting on its own view and a critic trained beside it is what Yu et al. (2022, "The surprising
-effectiveness of PPO in cooperative multi-agent games") call MAPPO with parameter sharing; with N = 1 it is
-plain PPO. It is the controller the sweep's other controllers are compared with, not a replacement for them.
+Every balloon runs the same small network on its own observation and picks its own climb; the network is trained by PPO
+(Schulman et al. 2017) on the fleet's one team reward, the parameter-sharing setup of Yu et al. (2022).
 
 What it sees, per balloon, all scaled to order one:
     its altitude, the fraction of the episode left, and the forecast error sigma the episode was drawn at
@@ -14,37 +11,28 @@ What it sees, per balloon, all scaled to order one:
     the mean offset to the other balloons (zero alone)
     what its own anemometer reads minus what the forecast said there
     the belief's mean wind at its own position at every level of the record
-and, with a wider view (Spec.view, decision 52), more of the field than its own column:
+and, with a wider view (Spec.view), more of the field than its own column:
     "patch": the belief's mean at every level at eight points PATCH_KM east, west, north and south of it
     "ahead": for every level, where that level would carry it after AHEAD_MOVES moves of drifting on the
         belief's mean, as the vector from there to the objective's point: the lookahead MPC plans with,
         handed over as features rather than searched
 
-The belief is the sweep's own: the GP around the forecast with the shared kernel, conditioned on every
-reading the fleet has taken (decision 48). `learns = False` gives "rl_blind", which never uses a reading:
-the belief is the forecast and the reading term is zero, as mpc_blind takes readings and sets them aside.
-So "rl minus rl_blind" asks of the learned controller what "mpc minus mpc_blind" asks of MPC.
+The belief is the GP around the forecast, conditioned on every reading the fleet has taken. With `learns = False` no
+reading is used: the belief is the forecast and the reading term is zero.
 
-The forecast. forecast() builds a whole forecast grid, which for the global record is hundreds of MB, too
-much to hold one per training episode. The error is a sum of random Fourier features, so it can be read at
-any grid point without building the grid; forecast_at reads it at the 16 grid points round a position and
-blends them exactly as wind_at blends the grid, so it is the same number forecast() then wind_at would give
-(tests/test_rl.py checks it), at no memory. Training and evaluation both use it.
+A whole forecast grid for a global record is hundreds of MB, too much to hold one per training episode. The error is a
+sum of random Fourier features, so forecast_at reads it at the 16 grid points round a position and blends them as
+wind_at blends the grid: the same number at no memory.
 
-The reward is minus the objective's cost for that move, in thousands of km, so the return of an episode is
-exactly minus fleet.fleet_cost of it (also checked). Training draws its tasks from seeds kept apart from the
-32 the sweep is scored on (RLConfig.seed_offset), and the noise level of each episode from the sweep's
-ladder, so one policy covers every sigma it is evaluated at and is told which one it is in.
+The reward is minus the objective's cost for that move, in thousands of km, so the return of an episode is minus its
+fleet.fleet_cost. Training draws its launches from seeds of their own (RLConfig.seed_offset).
 """
 
 import dataclasses
-import pickle
-from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 import optax
 
 from balloongym.sim.belief import Features, Readings, _inputs, _kernel_readings, _matern32, _matern52, read
@@ -52,7 +40,7 @@ from balloongym.sim.config import BalloonConfig, BeliefConfig, RLConfig, TaskCon
 from balloongym.sim.controllers import Controller
 from balloongym.sim.dynamics import EARTH_RADIUS_M, State, clip, distance_km, step
 from balloongym.sim.fleet import Mission, draw_mission, reached
-from balloongym.sim.wind import WindField, _bracket
+from balloongym.sim.wind import WindField, _bracket, on_axis
 
 RADIUS_KM = EARTH_RADIUS_M / 1000.0
 
@@ -87,7 +75,7 @@ def forecast_at(truth: WindField, config: BeliefConfig, noise: Noise, sigma: jax
     t, wt = _bracket(truth.hours, hours)
     a, wa = _bracket(truth.altitude_km, altitude_km)
     y, wy = _bracket(truth.lat, lat)
-    x, wx = _bracket(truth.lon, lon % 360.0)
+    x, wx = _bracket(truth.lon, on_axis(truth.lon, lon))
     corners = jax.lax.dynamic_slice(truth.uv, (t, a, y, x, jnp.zeros_like(t)), (2, 2, 2, 2, 2))
     pick = lambda axis, i: jax.lax.dynamic_slice(axis, (i,), (2,))
     T, A, Y, X = jnp.meshgrid(pick(truth.hours, t), pick(truth.altitude_km, a), pick(truth.lat, y), pick(truth.lon, x), indexing="ij")
@@ -133,7 +121,7 @@ class Spec(NamedTuple):
     radius_km: float
     balloon: BalloonConfig
     belief: BeliefConfig
-    view: str = "column"  # what of the field it sees: "column", "patch" or "ahead" (decision 52)
+    view: str = "column"  # what of the field it sees: "column", "patch" or "ahead"
 
 
 VIEWS = ("column", "patch", "ahead")
@@ -356,8 +344,7 @@ def _add_all(readings: Readings, state: State, uv: jax.Array) -> Readings:
 
 
 def training_missions(task: TaskConfig, truth: WindField, config: RLConfig) -> Mission:
-    """config.train_seeds tasks from seeds that the sweep never scores on, stacked on a leading axis.
-    The task key is the one cells.keys gives a seed, so these are the sweep's kind of task, only other ones"""
+    """config.train_seeds launches from the training seeds, stacked on a leading axis"""
     from balloongym.sim.cells import keys
 
     drawn = [draw_mission(task, keys(config.seed_offset + i)[0], truth)[0] for i in range(config.train_seeds)]
@@ -384,8 +371,8 @@ def _advantages(config: RLConfig, steps: Step, scale: jax.Array) -> tuple[jax.Ar
 
 def train(spec: Spec, truth: WindField, missions: Mission, sigmas: tuple[float, ...], config: RLConfig, key: jax.Array,
           log=print, every: int = 10) -> tuple[dict, list[dict]]:
-    """PPO. Returns the trained parameters and the training curve: the mean cost per episode (km, as the sweep
-    scores it) of the sampled episodes, every `every` iterations"""
+    """PPO. Returns the trained parameters and the training curve: the mean cost per episode (km)
+    of the sampled episodes, every `every` iterations"""
     k_init, key = jax.random.split(key)
     params = init_params(k_init, obs_size(truth.altitude_km.shape[0], spec.view), config)
     optimiser = optax.chain(optax.clip_by_global_norm(config.max_grad_norm), optax.adam(config.learning_rate))
@@ -467,8 +454,7 @@ class RLMemory(NamedTuple):
 
 
 def controller(spec: Spec, truth: WindField, params: dict, mission: Mission, noise: Noise, sigma: jax.Array) -> Controller:
-    """The policy flying the sweep's episode through fleet.fly, acting on its mean (no sampling), so it is
-    scored by the same simulator, on the same task and forecast, as every other controller of its seed"""
+    """The trained policy as a controller for fleet.fly, acting on its mean (no sampling)"""
     n, k = spec.n_agents, mission.targets_lat.shape[0]
 
     def begin(key: jax.Array, state: State) -> RLMemory:
@@ -482,28 +468,3 @@ def controller(spec: Spec, truth: WindField, params: dict, mission: Mission, noi
         return spec.balloon.climb_cap_km * jnp.tanh(mean), RLMemory(readings, flags)
 
     return Controller(begin, act)
-
-
-def save(path: str | Path, params: dict, spec: Spec, config: RLConfig, curve: list[dict], extra: dict) -> None:
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    blob = {"params": jax.tree.map(np.asarray, params), "spec": spec._replace(balloon=dataclasses.asdict(spec.balloon), belief=dataclasses.asdict(spec.belief))._asdict(),
-            "rl": dataclasses.asdict(config), "curve": curve, **extra}
-    with open(path, "wb") as file:
-        pickle.dump(blob, file)
-
-
-def load(path: str | Path) -> tuple[dict, Spec, dict]:
-    with open(path, "rb") as file:
-        blob = pickle.load(file)
-    s = blob["spec"]
-    spec = Spec(**{**s, "balloon": BalloonConfig(**s["balloon"]), "belief": BeliefConfig(**s["belief"])})
-    return jax.tree.map(jnp.asarray, blob["params"]), spec, blob
-
-
-def policy_name(objective: str, n_agents: int, learns: bool, view: str = "column") -> str:
-    return f"{objective}-n{n_agents}-{'learns' if learns else 'blind'}" + ("" if view == "column" else f"-{view}")
-
-
-def policies(experiment) -> list[tuple[str, int, bool]]:
-    """Every policy the sweep trains: each objective, alone and at each fleet size, learning and blind"""
-    return [(objective, n, learns) for n in (1, *experiment.fleet_sizes) for objective in ("reach", "escape", "station", "targets") for learns in (True, False)]

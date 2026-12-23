@@ -3,7 +3,6 @@ of a time after its decision at the default 24 h persistence and 12 h lookahead;
 longitudes outside 0 to 360 are refused instead of read at the wrong place; defaults and loaded records unchanged.
 Synthetic wind, plus the local ERA5 record when it is present."""
 
-import os
 import warnings
 
 import jax.numpy as jnp
@@ -14,7 +13,7 @@ from balloongym import launches, records
 from balloongym import wind as winds
 from balloongym.sim.wind import is_global, wind_at
 
-RECORD = os.path.join(os.path.dirname(__file__), "..", "..", "records", "era5_global_jul2021.npz")
+RECORD = records.root() / "era5_global_jul2021.npz"
 
 
 @pytest.fixture(scope="module")
@@ -155,11 +154,11 @@ def test_start_keeps_the_forecast_history_and_lookahead(wind):
         launches.check_start(96.0 - 48.0 - 12.0 + 3.0, 48.0, hours)
 
 
-# --- the project's record --------------------------------------------------------------------------------------
+# --- an ERA5 record --------------------------------------------------------------------------------------
 
-@pytest.mark.skipif(not os.path.exists(RECORD), reason="local ERA5 record not present")
+@pytest.mark.skipif(not RECORD.exists(), reason="local ERA5 record not present")
 def test_the_era5_records_forecast_is_the_truth_24_h_earlier_and_never_later():
-    w = winds.load(RECORD)
+    w = winds.load(str(RECORD))
     t, f = np.asarray(w.truth.uv), np.asarray(w.earlier.uv)
     step = float(w.truth.hours[1] - w.truth.hours[0])
     k = int(round(records.HISTORY_HOURS / step))

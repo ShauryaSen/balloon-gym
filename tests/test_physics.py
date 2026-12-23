@@ -88,7 +88,7 @@ def test_the_tracker_flies_a_station_keeping_step(wind, climb_m):
 
 
 def test_station_keeping_with_bles_balloon(wind):
-    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, physics="ble", step_minutes=15, task_kwargs={"n_moves": 20})
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, physics="ble", step_minutes=15, n_moves=20)
     check_env(env.unwrapped, skip_render_check=True)
     obs, _ = env.reset(seed=0)
     assert obs.shape == (env.unwrapped.core.obs_size(6),) and 0.0 <= obs[-3] <= 1.0
@@ -96,15 +96,15 @@ def test_station_keeping_with_bles_balloon(wind):
 
 @pytest.mark.parametrize("env_id,kwargs", [("BalloonGym/Reach-v0", {"distance_km": 1000.0, "n_moves": 3}),
                                            ("BalloonGym/WaypointsFleet-v0", {"distance_km": 1000.0, "n_moves": 3}),
-                                           ("BalloonGym/StationKeepingFleet-v0", {"n_moves": 3})])
+                                           ("BalloonGym/StationKeeping-v0", {"n_balloons": 4, "n_moves": 3})])
 def test_every_env_flies_bles_balloon(wind, env_id, kwargs):
     extra = {"step_minutes": 30} if "Station" in env_id else {}
-    env = gym.make(env_id, wind=wind, physics="ble", task_kwargs=kwargs, **extra)
+    env = gym.make(env_id, wind=wind, physics="ble", **kwargs, **extra)
     env.reset(seed=0)
     for _ in range(3):
         obs, r, *_ = env.step(env.action_space.sample())
         assert np.isfinite(obs).all() and np.isfinite(r)
-    envs = gym.make_vec(env_id, num_envs=2, vectorization_mode="vector_entry_point", wind=wind, physics="ble", task_kwargs=kwargs, **extra)
+    envs = gym.make_vec(env_id, num_envs=2, vectorization_mode="vector_entry_point", wind=wind, physics="ble", **kwargs, **extra)
     envs.reset(seed=0)
     envs.step(envs.action_space.sample())
 

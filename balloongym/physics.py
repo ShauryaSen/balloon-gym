@@ -1,7 +1,10 @@
-"""BLE's balloon physics, as an option: `make_task(..., physics="ble")`. The default stays "kinematic".
+# Derived from the Balloon Learning Environment (https://github.com/google/balloon-learning-environment),
+# Copyright 2022 The Balloon Learning Environment Authors, licensed under the Apache License, Version 2.0.
+# Its balloon model (env/balloon/*.py) is re-implemented here in JAX; "What differs from BLE" below lists the changes.
+"""The powered balloon, `physics="powered"`: a superpressure balloon with a pump, a valve, a battery and safety layers.
 
-The simulator's balloon is kinematic: it climbs or sinks at the rate asked, up to a cap, and drifts with the wind.
-BLE's balloon (Greaves et al. 2021, google/balloon-learning-environment, env/balloon/*.py) is a superpressure
+The default balloon is kinematic: it climbs or sinks at the rate asked, up to a cap, and drifts with the wind.
+BLE's balloon (Greaves et al. 2021) is a superpressure
 balloon with an air ballonet: it rises by venting air through a valve, sinks by pumping air in with a compressor
 (the ACS) that draws power from a solar-charged battery, and its height is wherever its buoyancy balances. This
 module re-implements that model in JAX, equation for equation, so every task can be flown with it:
@@ -42,8 +45,8 @@ What differs from BLE, all deliberate or unavoidable:
   current pressure
 - float32 by default (BLE is float64): the battery drifts by a few Wh over 48 h
 - upwelling infrared fixed at BLE's default, 250 W/m^2
-- the wind is read every substep (BLE holds the step's first wind); the balloon is held inside the record's
-  latitudes, as the kinematic simulator holds it
+- the wind is read every substep (BLE holds the step's first wind); the balloon is held inside the
+  record, as the kinematic balloon is
 - the balloon starts in balance (BLE's stable_init: air for neutral buoyancy at the launch pressure, gas at its
   thermal equilibrium) at the launch altitude, raised to the lowest pressure it can float at if the launch is
   above its ceiling (about 19.5 km: with BLE's masses, a lighter balloon is not buildable from air alone)
@@ -58,7 +61,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from balloongym.sim.dynamics import EARTH_RADIUS_M, State
-from balloongym.sim.wind import WindField, wind_at
+from balloongym.sim.wind import WindField, on_axis, wind_at
 
 UP, STAY, DOWN = 0, 1, 2  # the simulator's convention (station_env); BLE's enum numbers them DOWN 0, STAY 1, UP 2
 OK, OUT_OF_POWER, BURST, ZERO_PRESSURE = 0, 1, 2, 3
@@ -318,7 +321,7 @@ def substep(truth: WindField, b: State, ph: Physics, action: jax.Array, day_of_y
     action = jnp.where(alive, action, STAY)
     u, v = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours)
     lat = jnp.clip(b.lat + jnp.degrees(v * dt / EARTH_RADIUS_M), truth.lat[0], truth.lat[-1])
-    lon = (b.lon + jnp.degrees(u * dt / (EARTH_RADIUS_M * jnp.cos(jnp.radians(b.lat))))) % 360.0
+    lon = on_axis(truth.lon, b.lon + jnp.degrees(u * dt / (EARTH_RADIUS_M * jnp.cos(jnp.radians(b.lat)))))
 
     p = ph.pressure
     ambient = temperature_at_height(height_at_pressure(p))

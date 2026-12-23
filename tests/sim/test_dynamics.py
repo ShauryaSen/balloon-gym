@@ -1,9 +1,10 @@
+"""Moving a balloon: distances on the sphere, the step, the edges of the record and the arrival rule"""
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-
-from balloongym.sim.dynamics import EARTH_RADIUS_M, State, clip, distance_km, final_cost, rollout, step, summed_cost
+from balloongym.sim.dynamics import EARTH_RADIUS_M, State, clip, counted, distance_km, rollout, step
 from balloongym.sim.wind import WindField
 
 STEP_HOURS = 3.0
@@ -47,14 +48,12 @@ def test_known_distances():
     assert jnp.allclose(distance_km(0.0, 100.0, 0.0, 190.0), EARTH_RADIUS_M / 1000.0 * np.pi / 2, atol=0.5)
 
 
-def test_rollout_records_every_move_and_costs_use_it():
+def test_rollout_records_every_move():
     climbs = jnp.array([0.5, 0.5, -1.0])
     visited = rollout(uniform_field(0.0, 0.0), start(), climbs, STEP_HOURS)
     assert jnp.allclose(visited.altitude_km, jnp.array([17.5, 18.0, 17.0]))
     assert jnp.allclose(visited.hours, jnp.array([3.0, 6.0, 9.0]))
-    # in still air the balloon never moves, so each move is one degree of latitude from a goal 1 degree north
-    assert jnp.allclose(summed_cost(visited, 31.0, 150.0), 3 * distance_km(30.0, 150.0, 31.0, 150.0), atol=0.05)
-    assert jnp.allclose(final_cost(visited, 31.0, 150.0), distance_km(30.0, 150.0, 31.0, 150.0), atol=0.05)
+    assert jnp.allclose(visited.lat, 30.0) and jnp.allclose(visited.lon, 150.0)
 
 
 def test_gradient_matches_finite_differences():
@@ -67,7 +66,8 @@ def test_gradient_matches_finite_differences():
         begin = State(jnp.array(30.0), jnp.array(150.0), jnp.array(17.0), jnp.array(0.0))
 
         def cost(climbs):
-            return summed_cost(rollout(field, begin, climbs, STEP_HOURS), 28.0, 153.0)
+            visited = rollout(field, begin, climbs, STEP_HOURS)
+            return jnp.sum(distance_km(visited.lat, visited.lon, 28.0, 153.0))
 
         climbs = jnp.array([0.3, -0.4, 0.7, 0.1])
         analytic = jax.grad(cost)(climbs)
@@ -93,3 +93,24 @@ def test_longitude_wraps_round_the_globe():
     """A balloon at 359.9E blown east comes out just past 0E, not at 360-something"""
     after = step(uniform_field(50.0, 0.0), State(jnp.array(0.0), jnp.array(359.9), jnp.array(17.0), jnp.array(0.0)), jnp.array(0.0), STEP_HOURS)
     assert 0.0 <= after.lon < 10.0
+
+
+def test_the_eastern_edge_of_a_region_ending_at_360_holds_a_balloon():
+    """360E is the region's edge: a balloon that drifts to it stays there instead of reappearing at the western edge"""
+    field = uniform_field(50.0, 0.0)._replace(lon=jnp.array([300.0, 360.0]))
+    begin = State(jnp.array(30.0), jnp.array(359.5), jnp.array(17.0), jnp.array(0.0))
+    after = clip(field, step(field, begin, jnp.array(0.0), STEP_HOURS))
+    assert float(distance_km(after.lat, after.lon, 30.0, 360.0)) < 1.0
+
+
+def test_the_western_edge_of_a_region_starting_at_0_holds_a_balloon():
+    field = uniform_field(-50.0, 0.0)._replace(lon=jnp.array([0.0, 60.0]))
+    begin = State(jnp.array(30.0), jnp.array(0.5), jnp.array(17.0), jnp.array(0.0))
+    after = clip(field, step(field, begin, jnp.array(0.0), STEP_HOURS))
+    assert float(distance_km(after.lat, after.lon, 30.0, 0.0)) < 1.0
+
+
+def test_moves_count_up_to_the_first_arrival_and_within_the_episode():
+    distance = jnp.array([500.0, 150.0, 300.0, 100.0])
+    assert counted(distance, 200.0, 4).tolist() == [True, True, False, False]
+    assert counted(distance, 0.0, 3).tolist() == [True, True, True, False]

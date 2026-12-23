@@ -1,8 +1,7 @@
 """Building ERA5 records from ARCO ERA5 (Google's public copy, read anonymously), in the simulator's record format.
 
 ARCO's model-level store holds u and v on ERA5's 137 model levels, hourly, on the 0.25 degree grid, chunked one
-hour and 18 levels by the whole globe. The balloon band is model levels 49 to 66, the levels the project's
-generator and every ERA5 record so far use (balloon-env-dev's download_arco_*_reference.py). Each level's
+hour and 18 levels by the whole globe. The balloon band is model levels 49 to 66. Each level's
 altitude is its standard-atmosphere height at a standard surface pressure (ECMWF's L137 a and b, the ISO 2533
 isothermal layer the simulator itself uses, sim.degrade.pressure_pa): 20.22 km at level 49 down to 14.33 km at 66.
 
@@ -24,7 +23,7 @@ ARCO_URL = "gs://gcp-public-data-arco-era5/ar/model-level-1h-0p25deg.zarr-v1"
 LEVELS = tuple(range(49, 67))  # model levels, top (49) to bottom (66)
 STANDARD_SURFACE_PA = 101325.0
 
-# ECMWF L137 half-level coefficients n -> (a [Pa], b), the rows bounding levels 49 to 66 (balloon-env-dev l137.py)
+# ECMWF L137 half-level coefficients n -> (a [Pa], b), the rows bounding levels 49 to 66
 _AB = {
     48: (5119.895020, 0.000000), 49: (5452.990723, 0.000000), 50: (5798.344727, 0.000000), 51: (6156.074219, 0.000000),
     52: (6526.946777, 0.000000), 53: (6911.870605, 0.000000), 54: (7311.869141, 0.000000), 55: (7727.412109, 0.000007),
@@ -83,7 +82,7 @@ def grid(resolution_deg: float, lat_max: float) -> tuple[np.ndarray, np.ndarray]
 def cut(u: np.ndarray, v: np.ndarray, hours: np.ndarray, levels: np.ndarray, lat: np.ndarray, layout: Layout, start: dt.datetime) -> dict:
     """A layout's record from downloaded arrays (time, level, lat, lon) on the download grid.
 
-    `hours` counts from `start`. The result is what sim.wind.load_record reads: u, v (time, altitude, lat, lon)
+    `hours` counts from `start`. The result is what balloongym.wind.load reads: u, v (time, altitude, lat, lon)
     with altitude listed top-down as ERA5 lists it, and the axes; plus where it came from."""
     keep_t = np.flatnonzero(np.round(hours).astype(int) % layout.every_hours == 0)
     keep_z = np.array([int(np.flatnonzero(levels == level)[0]) for level in layout.levels])

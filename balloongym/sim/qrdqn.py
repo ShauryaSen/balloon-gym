@@ -1,4 +1,8 @@
-"""QR-DQN for station keeping, BLE's recipe (decision 57), written in JAX so many balloons fly at once on a GPU
+"""QR-DQN for station keeping, written in JAX so many balloons fly at once on a GPU.
+
+The recipe follows the Balloon Learning Environment (BLE; Copyright The Balloon Learning Environment Authors,
+Apache-2.0, https://github.com/google/balloon-learning-environment): its network, settings and exploration are
+reimplemented here.
 
 The agent (Dabney et al. 2018, as Dopamine's JaxQuantileAgent that BLE trains): a network gives, for each action,
 51 quantiles of the return; Q is their mean; the action is the arg max (epsilon 0). It learns from a prioritized
@@ -10,13 +14,13 @@ walk in pressure flies 2 h, and so on. The walk keeps a target pressure that dri
 grows with the time since the episode began (BLE's `random_walk_agent.py`, 0.1666 Pa per second elapsed), and
 climbs or sinks toward it with 100 Pa of hysteresis. Pressure is the standard atmosphere's (degrade.pressure_pa).
 
-Ours runs `envs` episodes side by side. Each vector step adds `envs` transitions, so it does envs / update_every
+Training runs `envs` episodes side by side. Each vector step adds `envs` transitions, so it does envs / update_every
 gradient updates to keep BLE's one update per 4 transitions. An episode is 960 steps and ends on time, not on a
 terminal state, so the return bootstraps through the end (the observation has no clock). An n-step return stops
 at an episode's end and bootstraps from that episode's last observation.
 
-Missions are drawn as the sweep draws them (fleet.draw_mission), from seeds kept apart from the 32 test seeds:
-training from 100,000, validation from 200,000.
+Launches are drawn by fleet.draw_mission, from seeds kept apart from the test launches': training from 100,000,
+validation from 200,000.
 """
 
 import functools
@@ -216,7 +220,7 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
     The records must share the same altitude grid, episode length and observation size.
 
     env_fns (default None: station_env, the kinematic balloon) flies another environment, e.g.
-    station_env.ble_fns() for BLE's balloon: obs_size(n_levels), reset_mission(config, missions, i),
+    station_env.ble_fns() for the powered balloon: obs_size(n_levels), reset_mission(config, missions, i),
     observe(config, forecast, s) and env_step(config, truth, forecast, s, action) -> (s, obs, reward,
     episode over, terminal). A terminal transition is not bootstrapped through.
     """
@@ -313,7 +317,7 @@ def make(c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindFie
 
 def evaluate(params: list, c: QRConfig, config: env.EnvConfig, truth: WindField, forecast: WindField, m: Missions, env_fns=None) -> jax.Array:
     """The greedy policy flown from each mission for a whole episode: time within the radius, per mission.
-    With env_fns (see make) a balloon that fails flies on, drifting, to the end (as benchmark.fly_station_ble)"""
+    With env_fns (see make) a balloon that fails flies on, drifting, to the end"""
     if env_fns is not None:
         def flown(i):
             s = env_fns.reset_mission(config, m, i)

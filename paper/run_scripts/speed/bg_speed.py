@@ -15,6 +15,7 @@ def single(record, out):
     import gymnasium as gym
     import jax
     import balloongym as bg  # registers the env
+    from balloongym.env import StationEnv, missions_for
     t = time.perf_counter()
     env = gym.make("BalloonGym/StationKeeping-v0", wind=record)
     make_s = time.perf_counter() - t
@@ -43,8 +44,8 @@ def single(record, out):
     import jax.numpy as jnp
     task = bg.task("station_keeping")
     wind = bg.load(record)
-    core = bg.StationEnv.build(task, wind)
-    missions = bg.missions_for(task, wind, range(100_000, 100_064))
+    core = StationEnv.build(task, wind)
+    missions = missions_for(task, wind, range(100_000, 100_064))
     n_moves = core.config.n_moves
 
     @jax.jit
@@ -78,8 +79,8 @@ def batched(record, out, sizes):
     import balloongym as bg
     task = bg.task("station_keeping")
     wind = bg.load(record)
-    core = bg.StationEnv.build(task, wind)
-    missions = bg.missions_for(task, wind, range(100_000, 100_256))
+    core = StationEnv.build(task, wind)
+    missions = missions_for(task, wind, range(100_000, 100_256))
     n_moves = core.config.n_moves
     rows = []
     for B in sizes:

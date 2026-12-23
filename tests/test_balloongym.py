@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
-import balloongym  # noqa: F401
+import balloongym
 from balloongym import benchmark
 from balloongym import wind as winds
 from balloongym.env import FleetEnv, StationEnv, missions_for
@@ -103,7 +103,7 @@ def test_gymnasium_checker(wind, env_id):
 
 def test_gymnasium_episode_render_and_discrete(wind):
     env = gym.make("BalloonGym/Reach-v0", wind=wind, launches=4, action="discrete", render_mode="rgb_array",
-                   task_kwargs={"distance_km": 1000.0, "n_moves": 8})
+                   distance_km=1000.0, n_moves=8)
     obs, _ = env.reset(seed=0)
     done, n = False, 0
     while not done:
@@ -142,18 +142,3 @@ def test_qrdqn_trains_and_is_scored(wind):
 def test_summary():
     s = benchmark.summary(np.arange(20.0))
     assert s["low"] < s["mean"] < s["high"] and s["iqm"] == pytest.approx(9.5)
-
-
-def test_station_table_reports_raw_scores_and_seed_spread():
-    from scripts.summarise import table
-
-    def row(name, value, **extra):
-        return dict(setting="fleet", task="station_keeping", n_balloons=2, split="test", seed=0,
-                    controller=name, value=value, score=value, **extra)
-
-    text = table([row("coast", 0.1), row("mpc", 0.4), row("mpc", 0.2, sharing="own"),
-                  row("qrdqn", 0.2, params="seed1/params.npz"), row("qrdqn", 0.4, params="seed2/params.npz")])
-    assert "TWR50 mean" in text and "normalized" not in text
-    assert "| mpc | 1 | 0.400 |" in text
-    assert "| mpc (own belief, joint planning) | 1 | 0.200 |" in text
-    assert "| qrdqn | 2 | 0.300 |" in text and "0.200, 0.400 (sd 0.141)" in text

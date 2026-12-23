@@ -1,8 +1,9 @@
-"""Build station-keeping transfer records using the cached ERA5 HEALPix winds, no downloads.
+"""Build the 6-hourly station-keeping records of balloongym.splits from ERA5 winds cached on a HEALPix grid.
 
-Run in an environment with numpy and healpy. From v2/:
-  python scripts/transfer_records.py --bands /scratch/sps252/era5_cbottle --out ~/balloongym-transfer/records
-Add --split era5_pool to export 2007–19 in consecutive ten-day segments.
+    python scripts/transfer_records.py --bands /path/to/era5_healpix_cache --out records
+
+Needs numpy and healpy. The cache holds <YYYY-MM>.band.npy (time, 36 interleaved u and v on model levels 49 to 66,
+49152 nested pixels) and <YYYY-MM>.times.npy. --split era5_pool exports 2007 to 2019 in consecutive ten-day segments.
 Split manifests contain relative paths. A manifest appears only after all files in that split pass validation.
 """
 

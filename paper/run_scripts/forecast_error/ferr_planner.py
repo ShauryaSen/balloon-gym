@@ -1,7 +1,7 @@
-"""ferr1: ref2's score_planner.py (unchanged flight path) on the 2021 validation launches only, with one added,
+"""score_planner.py (unchanged flight path) on the 2021 validation launches only, with one added,
 flag-guarded option: --error-sigma S plans on the forecast  truth - (S / 3.2) * e  instead of the 24 h persistence
 forecast, e being the record's stored error field (scripts/ferr_errors.py; its hash is checked). Without the flag
-the wind is ref2's `load(record)`, byte for byte the default path.
+the wind is the default `load(record)`, byte for byte the default path.
 
     python scripts/ferr_planner.py --records RECORDS --controller mpc [--error-dir DIR --error-sigma S] --only-window I --out rows.jsonl
 """
@@ -44,7 +44,7 @@ def main():
     a.add_argument("--only-window", type=int, default=-1)
     x = a.parse_args()
     assert (x.error_dir is None) == (x.error_sigma is None)
-    split = "valid2021"  # ferr1 never flies 2022
+    split = "valid2021"  # this study never flies 2022
     task = bg.task("station_keeping")
     print(json.dumps({"task": repr(task.task), "planner": repr(task.planner), "sigma": task.belief.sigma,
                       "forecast": "persistence (default)" if x.error_sigma is None else f"stored GP error at {x.error_sigma} m/s"}), flush=True)

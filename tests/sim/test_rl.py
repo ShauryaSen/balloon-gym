@@ -1,9 +1,5 @@
-"""The learned controller (decision 50): the parts that must agree exactly with the rest of the sweep
-
-The forecast it reads must be the forecast every other controller of the seed plans on, and the reward it is
-trained on must add up to the cost it is scored by. If either drifted, the policy would be learning a
-different problem from the one its row reports.
-"""
+"""The learned fleet controller agrees with the rest of the simulator: the forecast it reads is the forecast the planners
+plan on, and the reward it is trained on adds up to the cost it is scored by"""
 
 import dataclasses
 
@@ -54,7 +50,7 @@ def _spec(objective: str, n: int, learns: bool = True, n_moves: int = 6) -> rl.S
     return rl.Spec(objective, n, learns, n_moves, 200.0, BalloonConfig(), BELIEF)
 
 
-def test_the_return_is_minus_the_cost_the_sweep_scores():
+def test_the_return_is_minus_the_flights_cost():
     truth = a_record()
     for objective, n in (("reach", 1), ("escape", 3), ("station", 3), ("targets", 2)):
         spec = _spec(objective, n)
@@ -62,14 +58,14 @@ def test_the_return_is_minus_the_cost_the_sweep_scores():
         params = rl.init_params(jax.random.key(1), rl.obs_size(truth.altitude_km.shape[0]), RLConfig())
         noise = rl.noise_from_key(BELIEF, jax.random.key(2))
         steps = rl.episode(spec, truth, params, mission, noise, jnp.array(2.0), jax.random.key(3), 1.0)
-        # fly the same climbs through fleet.fly and score them the sweep's way
+        # fly the same climbs through fleet.fly
         climbs = BalloonConfig().climb_cap_km * jnp.tanh(steps.u)  # (T, N)
         replay = fleet.Controller(lambda k, s: 0, lambda m, k, s, move, r: (climbs[move], m))
         flight = fleet.fly(BalloonConfig(), replay, truth, mission, objective, spec.n_moves, jax.random.key(4), 200.0)
         np.testing.assert_allclose(-float(jnp.sum(steps.reward)), float(flight.cost_km), rtol=1e-4, err_msg=objective)
 
 
-def test_the_policy_flies_through_the_sweeps_simulator_and_the_blind_one_ignores_readings():
+def test_the_policy_flies_and_the_blind_one_ignores_readings():
     truth = a_record()
     mission, _ = fleet.draw_mission(a_task("targets", 3), jax.random.key(0), truth)
     params = rl.init_params(jax.random.key(1), rl.obs_size(truth.altitude_km.shape[0]), RLConfig())
@@ -87,16 +83,13 @@ def test_the_policy_flies_through_the_sweeps_simulator_and_the_blind_one_ignores
     np.testing.assert_array_equal(np.asarray(obs(jnp.zeros((1, 2)))), np.asarray(obs(jnp.ones((1, 2)) * 5)))
 
 
-def test_training_runs_and_saves(tmp_path):
+def test_training_runs():
     truth = a_record()
     spec = _spec("escape", 2, n_moves=5)
     config = RLConfig(iterations=3, envs=4, train_seeds=3, minibatches=2, epochs=1)
     missions = rl.training_missions(dataclasses.replace(a_task("escape", 2), n_moves=5), truth, config)
-    params, curve = rl.train(spec, truth, missions, (0.0, 2.0), config, jax.random.key(0), log=lambda _: None, every=1)
+    _, curve = rl.train(spec, truth, missions, (0.0, 2.0), config, jax.random.key(0), log=lambda _: None, every=1)
     assert len(curve) == 3 and all(np.isfinite(c["cost_km"]) for c in curve)
-    rl.save(tmp_path / "p.pkl", params, spec, config, curve, {})
-    loaded, spec_back, blob = rl.load(tmp_path / "p.pkl")
-    assert spec_back == spec and blob["curve"] == curve
 
 
 def test_every_view_has_the_size_it_says_and_flies():

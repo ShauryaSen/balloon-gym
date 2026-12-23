@@ -11,7 +11,7 @@ Two ways in, by what cBottle is asked for:
                                      benchmark's grid.
 
     python scripts/inference_coarse_video.py --dataset era5 --start-time 2022-07-01 ... <CHECKPOINT> runs/cbottle/
-    env = gym.make("BalloonGym/Reach-v0", wind=cbottle.pool("runs/cbottle/*.nc"), wind_every=64)
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=cbottle.pool("runs/cbottle/*.nc"), wind_every=64)
 
 cBottle's u and v are on 1000, 850, 700, 500, 300, 200, 50 and 10 hPa. Near the balloons' band that is 200 hPa
 (11.8 km) and 50 hPa (20.6 km) only: LEVELS. A balloon between them flies a straight-line blend of the two, which

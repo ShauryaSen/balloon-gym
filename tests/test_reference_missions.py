@@ -1,16 +1,11 @@
-"""Reference-mission contracts that the paper's Table 3 and Section 5 lean on and the other tests leave implicit.
-
-Each test pins what the code does today, so a later change shows up as a failure to read, not as a silent change to a
-published number. Nothing here scores a controller for the paper: the winds are synthetic and the policies random.
+"""What the paper states about the reference missions and their controllers, and the other tests leave implicit. The
+winds are synthetic and the policies random.
 
     scoring      the 960-sample clock, the 32 slots, the ceiling of 16% area coverage and what counts toward it
     steering     what the fleet rule chooses from, when it holds, what it does not read
     fleet PPO    a value network that sees one balloon's row, not the fleet's state (so not MAPPO's central critic)
     permissions  what a teammate's state can reach a balloon's observation under each `sharing` setting
-    station      the 12 h / 72 min planner, QR-DQN's 3 min decisions, PPO's action repeat and where it is set
-
-Limits. These tests read the code in this checkout. They cannot show that the cluster snapshot behind the December 15
-fleet baselines (`~/balloongym-transfer/fleet3`) ran identical code: the repository does not hold that snapshot.
+    station      the 12 h / 72 min planner, QR-DQN's 3 min decisions, PPO's 30 min
 """
 
 import dataclasses
@@ -21,17 +16,17 @@ import numpy as np
 import pytest
 
 import balloongym as bg
-from balloongym import missions as ms
 from balloongym import mission_scores as scores
+from balloongym import missions as ms
 from balloongym import wind as winds
 from balloongym.env import StationEnv, missions_for
-from balloongym.sim import qrdqn, rl, station_env
+from balloongym.sim import ppo_station, qrdqn, rl, station_env
 from balloongym.sim.config import RLConfig
+from balloongym.sim.ppo_station import STATION_PPO
 from balloongym.train import FLEET_RL, SETUP_C
-from scripts import transfer_eval_ppo, transfer_train_ppo
 
-REFERENCE = ms.PilotConfig()
-SHORT = ms.PilotConfig(episode_hours=12.0, period_hours=6.0, open_hours=3.0, lookahead_hours=6.0)  # a cheap flight
+REFERENCE = ms.FleetConfig()
+SHORT = ms.FleetConfig(episode_hours=12.0, period_hours=6.0, open_hours=3.0, lookahead_hours=6.0)  # a cheap flight
 
 
 @pytest.fixture(scope="module")
@@ -287,10 +282,8 @@ def test_the_reference_station_planner_looks_12_hours_ahead_and_replans_every_72
     assert t.task.n_moves == 960 and t.task.n_agents == 1
 
 
-def test_station_decision_rates_qrdqn_every_3_minutes_ppo_every_30_with_the_repeat_set_outside_the_defaults():
-    """QR-DQN picks a command at each of the 960 steps. Station PPO holds a command for `repeat` steps, 10 in the
-    published runs (96 decisions per flight, 30 minutes), but PPOConfig's own default is 1, and a policy's shapes do
-    not depend on it, so the scorer must recover the training configuration explicitly"""
+def test_station_qrdqn_decides_every_3_minutes_and_ppo_every_30():
+    """QR-DQN picks a command at each of the 960 steps. Station PPO holds each command for 10 steps (96 decisions)"""
     wind = bg.synthetic(seed=2, hours=240, step_hours=6, levels=18, lat=(-30.0, 30.0), resolution_deg=10.0)
     task = bg.task("station_keeping")
     config = StationEnv.build(task, wind).config
@@ -299,16 +292,13 @@ def test_station_decision_rates_qrdqn_every_3_minutes_ppo_every_30_with_the_repe
     q = qrdqn.init_params(jax.random.key(3), n_in, SETUP_C)
     assert 960 in scan_lengths(lambda p: qrdqn.evaluate(p, SETUP_C, config, wind.truth, wind.earlier, missions), q)
 
-    ppo_default = transfer_train_ppo.PPOConfig()
-    assert ppo_default.repeat == 1
-    p = transfer_train_ppo.init_params(jax.random.key(4), n_in, ppo_default)
+    assert STATION_PPO.repeat == 10
+    p = ppo_station.init_params(jax.random.key(4), n_in, STATION_PPO)
     for repeat, decisions in ((1, 960), (10, 96)):
-        lengths = scan_lengths(lambda x: transfer_train_ppo.evaluate(x, config, wind.truth, wind.earlier, missions, repeat), p)
+        lengths = scan_lengths(lambda x, r=repeat: ppo_station.evaluate(x, config, wind.truth, wind.earlier, missions, r), p)
         assert decisions in lengths and (repeat == 1 or repeat in lengths), (repeat, lengths)
-        score = np.asarray(transfer_train_ppo.evaluate(p, config, wind.truth, wind.earlier, missions, repeat), float)
+        score = np.asarray(ppo_station.evaluate(p, config, wind.truth, wind.earlier, missions, repeat), float)
         np.testing.assert_allclose(score * 960, np.round(score * 960), atol=1e-3)  # whole samples out of 960 whatever the repeat
-    shapes = lambda c: transfer_eval_ppo._shapes(transfer_eval_ppo.template(18, c))
-    assert shapes(transfer_train_ppo.PPOConfig(repeat=10)) == shapes(ppo_default)  # the shape check cannot see the repeat
 
 
 def test_the_papers_qrdqn_network_is_setup_c_not_qrconfigs_default():
@@ -317,4 +307,4 @@ def test_the_papers_qrdqn_network_is_setup_c_not_qrconfigs_default():
     assert SETUP_C == qrdqn.QRConfig(layers=3, hidden=256, learning_rate=5e-5)
     default = qrdqn.QRConfig()
     assert (default.layers, default.hidden, default.learning_rate) == (8, 600, 2e-6) and default != SETUP_C
-    assert transfer_train_ppo.PPOConfig().hidden == 256 and transfer_train_ppo.PPOConfig().hidden_layers == 2  # same 3 linear layers
+    assert STATION_PPO.hidden == 256 and STATION_PPO.hidden_layers == 2  # same 3 linear layers

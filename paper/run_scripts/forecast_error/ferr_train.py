@@ -1,4 +1,4 @@
-"""ferr1 copy of v2's transfer_train.py. Only change: --error-dir/--error-sigma replace the 24 h persistence
+"""A copy of scripts/transfer_train.py. Only change: --error-dir/--error-sigma replace the 24 h persistence
 forecast of every training and validation record by truth - (sigma / 3.2) * e (scripts/ferr_common.py). Correction
 scale (--sigma-ms) unchanged at 3.2.
 
@@ -8,7 +8,7 @@ python scripts/transfer_train.py --source era5 --seed 1 --out runs/era5-s1 \
     --train records/era5_train/*.npz --valid records/era5_val/*.npz
 
 Training and validation files use the BalloonGym wind record format. A file contains
-one contiguous weather window. Partial validation panels are supported for pilots.
+one contiguous weather window. Partial validation panels are supported.
 """
 import argparse
 import hashlib
@@ -83,34 +83,11 @@ class RecordSet:
         return self.read(self.paths[i])
 
     def _read(self, path):
-        # ferr1: the stored-error forecast at error_sigma (never the record's own forecast fields)
+        # the stored-error forecast at error_sigma (never the record's own forecast fields)
         w = stored_error_wind(path, self.error_dir, self.error_sigma)
         if not bool(jax.numpy.isfinite(w.truth.uv).all() and jax.numpy.isfinite(w.earlier.uv).all()):
             raise ValueError(f"invalid wind values in {path}")
         return w
-
-
-def launch_table(directory, train_info):
-    """v2: load window i's launches from scripts/v2_draw.py's table, checking record, seeds and file hashes."""
-    from balloongym.sim.qrdqn import Missions, State
-    raw = (directory / "index.json").read_bytes()
-    index = json.loads(raw)
-    if len(index["windows"]) != len(train_info):
-        raise ValueError("launch table has a different number of windows")
-
-    def load(i, seeds):
-        entry = index["windows"][i]
-        if entry["record_sha256"] != train_info[i]["sha256"] or entry["seeds"] != [int(x) for x in seeds]:
-            raise ValueError(f"launch table window {i} does not match the record or its launch seeds")
-        path = directory / entry["file"]
-        if hashlib.sha256(path.read_bytes()).hexdigest() != entry["file_sha256"]:
-            raise ValueError(f"launch table file changed: {path}")
-        with np.load(path) as f:
-            leaves = [jax.numpy.asarray(f[f"leaf{k}"]) for k in range(len(f.files))]
-        return Missions(State(*leaves[:-2]), leaves[-2], leaves[-1])
-
-    load.index_sha256 = hashlib.sha256(raw).hexdigest()
-    return load
 
 
 def main(argv=None):
@@ -128,7 +105,6 @@ def main(argv=None):
     parser.add_argument("--valid-missions", type=int, default=128)
     parser.add_argument("--error-dir", type=Path, required=True)
     parser.add_argument("--error-sigma", type=float, required=True, help="forecast error size, m/s per component")
-    parser.add_argument("--launch-table", type=Path, help="v2: training launches drawn ahead of time (scripts/v2_draw.py)")
     a = parser.parse_args(argv)
     if a.out.exists() and any(a.out.iterdir()):
         parser.error(f"refusing to overwrite {a.out}")
@@ -146,13 +122,9 @@ def main(argv=None):
     manifest = {"source": a.source, "seed": a.seed, "train": train_info, "valid": valid_info,
                     "steps": a.steps, "chunk": a.chunk, "eval_every": a.eval_every, "config": SETUP_C._asdict(),
                     "device": str(jax.devices()[0]), "jax_version": jax.__version__, "task": "station_keeping",
-                    "sigma_ms": a.sigma_ms, "forecast": f"truth minus stored GP error at {a.error_sigma} m/s (ferr1)", "error_dir": str(a.error_dir),
+                    "sigma_ms": a.sigma_ms, "forecast": f"truth minus stored GP error at {a.error_sigma} m/s", "error_dir": str(a.error_dir),
                     "error_sigma": a.error_sigma, "score": "TWR50", "episode_hours": 48,
                     "record_schedule": "one shuffled window per 960 vector steps, cycle without replacement"}
-    table = None
-    if a.launch_table is not None:
-        table = launch_table(a.launch_table, train_info)
-        manifest["launch_table"] = {"dir": str(a.launch_table.resolve()), "index_sha256": table.index_sha256}
     a.out.mkdir(parents=True, exist_ok=True)
     with (a.out / "manifest.json").open("x") as f:
         json.dump(manifest, f, indent=2)
@@ -173,7 +145,7 @@ def main(argv=None):
         _, curve = train_transfer(make_task("station_keeping"), RecordSet(training, a.error_dir, a.error_sigma), RecordSet(validation, a.error_dir, a.error_sigma), SETUP_C,
                                   seed=a.seed, steps=a.steps, chunk=a.chunk, eval_every=a.eval_every,
                                   train_missions=a.train_missions, valid_missions=a.valid_missions,
-                                  sigma_ms=a.sigma_ms, log=log, checkpoint=checkpoint, launch_table=table)
+                                  sigma_ms=a.sigma_ms, log=log, checkpoint=checkpoint)
     best = max((r for r in curve if "validation_twr50" in r), key=lambda r: r["validation_twr50"])
     summary = {"source": a.source, "seed": a.seed, "best_step": best["vector_steps"], "best_twr50": best["validation_twr50"],
                    "last_twr50": curve[-1]["validation_twr50"], "transitions": curve[-1]["transitions"],

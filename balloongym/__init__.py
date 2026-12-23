@@ -1,66 +1,51 @@
-"""balloongym: stratospheric balloon control on historical wind with realistic forecasts, built on the project's
-simulator (balloongym.sim).
+"""BalloonGym: a benchmark for controlling stratospheric balloons that steer only by changing altitude.
 
     import balloongym as bg
-    task = bg.task("station_keeping")                  # or "area_coverage", "targeted_observation"
-    wind = bg.synthetic()                              # or bg.load("record.npz")
-    res = bg.evaluate(task, wind, "drift", seeds=range(4))
+
+    wind = bg.synthetic()                                                # or bg.load("record.npz"), bg.from_arrays(...)
+    res = bg.evaluate("station_keeping", wind, "drift", seeds=8)         # or your own function of an observation
     print(bg.summary(res["score"]))
-    res = bg.evaluate_split(task, my_policy, "test2022", records="records/era5_test_coarse")   # the paper's test
 
-    cfg = bg.reference("area_coverage")                # the reference configuration (balloongym.config)
-    two = bg.config("area_coverage", n_balloons=2)     # a custom copy: two.label == "custom", two.diff(cfg)
-    out = bg.evaluate_config(two, "steer", records="records/era5_test_coarse", out="steer.json")   # with provenance
+    policy = bg.pretrained("area_coverage", "ppo")                       # a published policy
+    bg.evaluate_split("area_coverage", "ppo", "test2022", params=policy)  # the 384 test launches
 
-Importing the package also registers the Gymnasium environments: BalloonGym/StationKeeping-v0 (balloongym.gym_env),
-BalloonGym/AreaCoverage-v0 and BalloonGym/TargetedObservation-v0 (balloongym.mission_env), and, on hold for the
-benchmark, Reach-v0, MaxDistance-v0 and Waypoints-v0, each with a Fleet-v0 of four balloons (balloongym.gym_env).
+    bg.task("area_coverage", n_balloons=2, sharing="private")            # a variation, accepted wherever a mission is
+
+Importing the package registers BalloonGym/StationKeeping-v0, BalloonGym/AreaCoverage-v0 and
+BalloonGym/TargetedObservation-v0 with Gymnasium. The trainers are in balloongym.train, and the environments as pure JAX
+functions in balloongym.env (station keeping) and balloongym.missions (the fleet missions).
 """
-
-import dataclasses
 
 from gymnasium.envs.registration import register
 
 from balloongym import missions, splits
-from balloongym.benchmark import evaluate, evaluate_split, summary
-from balloongym.config import Config, config, reference
-from balloongym.env import FleetEnv, StationEnv, StationFleetEnv, make_env, missions_for, station_features
-from balloongym.missions import Mission
+from balloongym.benchmark import compare, evaluate, evaluate_split, summary
+from balloongym.config import BENCHMARK, Config, config, reference
+from balloongym.env import station_features
+from balloongym.missions import Mission, fleet_features
+from balloongym.policies import load_policy, pretrained, save_policy
 from balloongym.provenance import evaluate_config
 from balloongym.sim.station_env import DOWN, STAY, UP
-from balloongym.tasks import TASKS, Task, make_task
-from balloongym.wind import Wind, from_arrays, load, save, synthetic
+from balloongym.tasks import Task, make_task
+from balloongym.wind import Wind, from_arrays, load, save, synthetic, with_forecast, with_forecast_error, with_levels
 
 __version__ = "0.3.0"
 
-BENCHMARK = ("station_keeping", "area_coverage", "targeted_observation")
-_MISSIONS = {"area_coverage": "area", "targeted_observation": "targets"}
+__all__ = ["BENCHMARK", "DOWN", "STAY", "UP", "Config", "Wind", "compare", "config", "evaluate", "evaluate_config", "evaluate_split",
+           "fleet_features", "from_arrays", "load", "load_policy", "pretrained", "reference", "save", "save_policy", "splits",
+           "station_features", "summary", "synthetic", "task", "with_forecast", "with_forecast_error", "with_levels"]
 
 
 def task(name: str, **settings) -> Task | Mission:
-    """The benchmark task `name` (one of BENCHMARK, or an on-hold task of TASKS); settings go to make_task for station
-    keeping and, for the fleet tasks, to missions.Mission (sharing, forecast, energy, ...) or missions.PilotConfig"""
-    if name in _MISSIONS:
-        own = {f.name for f in dataclasses.fields(Mission)} - {"task", "cfg"}
-        mission = {k: v for k, v in settings.items() if k in own}
-        pilot = {k: v for k, v in settings.items() if k not in own}
-        return Mission(_MISSIONS[name], cfg=missions.PilotConfig(**pilot), **mission).check()
-    return make_task(name, **settings)
+    """The benchmark mission `name` (one of BENCHMARK) with any of its settings changed. balloongym.tasks.make_task lists
+    station keeping's settings, and missions.FleetConfig and missions.Mission the fleet missions'."""
+    if name not in BENCHMARK:
+        raise ValueError(f"no mission {name!r}: one of {', '.join(BENCHMARK)}")
+    return missions.make_mission(name, **settings) if name in missions.FLEET else make_task(name, **settings)
 
-ENV_IDS = {"station_keeping": "StationKeeping", "area_coverage": "AreaCoverage", "targeted_observation": "TargetedObservation",
-           "reach": "Reach", "max_distance": "MaxDistance", "waypoints": "Waypoints"}
 
-_ENTRY = "balloongym.gym_env:BalloonGymEnv"
-_VECTOR = "balloongym.vector_env:BalloonGymVectorEnv"  # gym.make_vec(id, num_envs, vectorization_mode="vector_entry_point")
-_MISSION_ENTRY = "balloongym.mission_env:MissionGymEnv"
-
-for _task, _name in ENV_IDS.items():
-    if _task in _MISSIONS:
-        register(id=f"BalloonGym/{_name}-v0", entry_point=_MISSION_ENTRY, kwargs={"task": _task})
-        continue
-    register(id=f"BalloonGym/{_name}-v0", entry_point=_ENTRY, vector_entry_point=_VECTOR, kwargs={"task": _task})
-    register(id=f"BalloonGym/{_name}Fleet-v0", entry_point=_ENTRY, vector_entry_point=_VECTOR, kwargs={"task": _task, "n_balloons": 4})
-
-__all__ = ["BENCHMARK", "DOWN", "STAY", "TASKS", "UP", "Config", "FleetEnv", "Mission", "StationEnv", "StationFleetEnv", "Task", "Wind",
-           "config", "evaluate", "evaluate_config", "evaluate_split", "from_arrays", "load", "make_env", "make_task", "missions_for",
-           "reference", "save", "splits", "station_features", "summary", "synthetic", "task"]
+for _mission, _id, _module, _env in (
+        ("station_keeping", "StationKeeping", "gym_env:BalloonGymEnv", "vector_env:BalloonGymVectorEnv"),
+        ("area_coverage", "AreaCoverage", "mission_env:MissionGymEnv", "mission_vector_env:MissionGymVectorEnv"),
+        ("targeted_observation", "TargetedObservation", "mission_env:MissionGymEnv", "mission_vector_env:MissionGymVectorEnv")):
+    register(id=f"BalloonGym/{_id}-v0", entry_point=f"balloongym.{_module}", vector_entry_point=f"balloongym.{_env}", kwargs={"task": _mission})

@@ -12,7 +12,9 @@ import pytest
 import balloongym as bg
 from balloongym import missions, records, splits
 from balloongym.env import StationEnv, missions_for
+from balloongym.missions import Mission
 from balloongym.sim import qrdqn, rl, station_env
+from balloongym.tasks import FORECAST_SIGMA_MS, Task
 from balloongym.train import FLEET_RL, SETUP_C
 from scripts import transfer_eval as te
 from scripts import transfer_records as tr
@@ -79,7 +81,7 @@ def test_qrdqn_scores_equal_the_simulators_own_evaluation():
     task = bg.task("station_keeping")
     params = qrdqn.init_params(jax.random.key(3), station_env.obs_size(18), SETUP_C)
     config = StationEnv.build(task, wind).config
-    assert config.sigma == bg.tasks.FORECAST_SIGMA_MS == 3.2
+    assert config.sigma == FORECAST_SIGMA_MS == 3.2
     want = qrdqn.evaluate(params, SETUP_C, config, wind.truth, wind.earlier, missions_for(task, wind, range(3)))
     got = bg.evaluate(task, wind, "qrdqn", seeds=range(3), params=params, qr_config=SETUP_C)["score"]
     np.testing.assert_allclose(got, np.asarray(want, float), rtol=0, atol=1e-7)  # float32 mean against whole steps
@@ -108,14 +110,14 @@ def test_fleet_policies_are_scored_as_the_paper_evaluator(name):
 
 
 def test_task_names_and_settings():
-    assert isinstance(bg.task("station_keeping"), bg.Task)
+    assert isinstance(bg.task("station_keeping"), Task)
     area = bg.task("area_coverage", n_balloons=2)
-    assert isinstance(area, bg.Mission) and area.task == "area" and area.cfg.n_balloons == 2
+    assert isinstance(area, Mission) and area.task == "area" and area.cfg.n_balloons == 2
     assert bg.task("targeted_observation").task == "targets"
     assert len(bg.station_features(18)) == station_env.obs_size(18)
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError, match="no setting 'nonsense'"):
         bg.task("area_coverage", nonsense=1)
-    assert dataclasses.asdict(bg.task("area_coverage").cfg) == dataclasses.asdict(missions.PilotConfig())
+    assert dataclasses.asdict(bg.task("area_coverage").cfg) == dataclasses.asdict(missions.FleetConfig())
 
 
 def test_gym_flies_a_chosen_launch_as_evaluate_does():

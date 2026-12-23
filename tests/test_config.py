@@ -1,4 +1,4 @@
-"""One configuration across the three missions: references equal today's tasks, every setting has a category,
+"""One configuration across the three missions: references equal bg.task's, every setting has a category,
 saved configurations replay, any changed condition is custom, and every scored run carries its provenance."""
 
 import dataclasses
@@ -25,7 +25,15 @@ def folder(tmp_path_factory):
     folder = tmp_path_factory.mktemp("records")
     for i, window in enumerate(TINY.windows):
         wind = bg.synthetic(seed=i, hours=splits.WINDOW_HOURS, step_hours=splits.STEP_HOURS, levels=18, lat=(-30.0, 30.0), resolution_deg=10.0)
-        bg.save(str(folder / window.file), wind, start_time=window.start.isoformat())
+        bg.save(str(folder / window.file), wind, start_time=window.start.isoformat(), source="ERA5")
+    return folder
+
+
+@pytest.fixture
+def published(folder, monkeypatch):
+    """The folder's records, taken as the published ones"""
+    for window in TINY.windows:
+        monkeypatch.setitem(splits.RECORD_SHA256, window.file, provenance.sha256_file(folder / window.file))
     return folder
 
 
@@ -33,7 +41,7 @@ def folder(tmp_path_factory):
 
 
 @pytest.mark.parametrize("mission", BENCHMARK)
-def test_reference_builds_todays_task(mission):
+def test_reference_builds_the_task(mission):
     ref = reference(mission)
     assert ref.build() == bg.task(mission)
     assert ref.label == "reference" and not ref.changes()
@@ -42,7 +50,7 @@ def test_reference_builds_todays_task(mission):
 
 
 def test_reference_values_are_the_papers():
-    """CONFIGURATIONS.md's reference values, read from what the code builds"""
+    """The paper's reference values, read from what the code builds"""
     station = bg.task("station_keeping")
     assert (station.n_balloons, station.episode_hours, station.step_minutes, station.radius_km) == (1, pytest.approx(48.0), pytest.approx(3.0), 50.0)
     for mission in ("area_coverage", "targeted_observation"):
@@ -63,8 +71,8 @@ def test_reference_values_are_the_papers():
 
 
 def test_every_field_has_a_category():
-    """A new field of PilotConfig, Mission, Task or make_task must be given a category (config.*_CATEGORY)"""
-    fleet = [f.name for f in dataclasses.fields(missions.PilotConfig)]
+    """A new field of FleetConfig, Mission, Task or make_task must be given a category (config.*_CATEGORY)"""
+    fleet = [f.name for f in dataclasses.fields(missions.FleetConfig)]
     fleet += [f.name for f in dataclasses.fields(missions.Mission) if f.name not in ("task", "cfg")]
     station = [p for p in inspect.signature(make_task).parameters if p not in ("name", "task_overrides")]
     station += [f.name for f in dataclasses.fields(Task) if f.name not in STRUCTURAL]
@@ -89,6 +97,28 @@ def test_two_balloons_is_a_visible_custom_diff():
     assert two.build() == bg.task("area_coverage", n_balloons=2)
     assert ref.replace(balloon={"n_balloons": 2}) == two
     assert two.resolve()["changes"] == {"balloon.n_balloons": [2, 4]}
+
+
+@pytest.mark.parametrize("mission,settings", [
+    ("station_keeping", {"n_balloons": 3, "episode_hours": 24.0, "physics": "powered", "sharing": "private", "forecast": "truth",
+                         "station": (2.0, 120.0), "launch_hours": 60.0, "planning": "independent", "physics_features": False}),
+    ("area_coverage", {"n_balloons": 2, "episode_hours": 24.0, "physics": "powered", "sharing": "private", "forecast": "truth",
+                       "planning": "independent", "memory": 24, "physics_features": False}),
+    ("targeted_observation", {"window_hours": 3.0, "sharing": "none", "physics": "ble"})])
+def test_config_and_task_take_the_same_settings(mission, settings, tmp_path):
+    cfg = bg.config(mission, **settings)
+    assert cfg.build() == bg.task(mission, **settings) and cfg.label == "custom"
+    cfg.save(tmp_path / "c.json")
+    assert Config.load(tmp_path / "c.json") == cfg == Config.of(cfg.build())
+
+
+def test_both_names_of_a_value_are_one_configuration():
+    for name, one, other in (("physics", "powered", "ble"), ("planning", "independent", "own"), ("sharing", "private", "own")):
+        for mission in BENCHMARK:
+            assert bg.config(mission, **{name: one}) == bg.config(mission, **{name: other}), (mission, name)
+    for mission in BENCHMARK:
+        assert bg.config(mission, sharing="shared").label == bg.config(mission, sharing="fleet").label == "reference"
+        assert bg.config(mission, planning="independent").label == "reference"  # the reference planner's own setting
 
 
 def test_label_follows_the_evaluation_conditions():
@@ -134,15 +164,15 @@ def test_task_keeps_working():
 # --- provenance ---------------------------------------------------------------------------------------------------
 
 
-def test_split_run_carries_its_provenance(folder, tmp_path):
+def test_split_run_carries_its_provenance(published, tmp_path):
     cfg = reference("station_keeping").replace(seeds=[0, 1, 32])
-    out = bg.evaluate_config(cfg, "drift", records=folder, out=tmp_path / "p.json")
+    out = bg.evaluate_config(cfg, "drift", records=published, out=tmp_path / "p.json")
     prov = provenance.read(tmp_path / "p.json")
     assert prov == json.loads(json.dumps(out["provenance"]))
     assert prov["label"] == "custom" and prov["config"]["changes"] == {"evaluation.seeds": [[0, 1, 32], None]}
     assert prov["seeds"] == [0, 1, 32]
-    assert [r["sha256"] for r in prov["records"]] == [provenance.sha256_file(folder / w.file) for w in TINY.windows]
-    full = bg.evaluate_split(bg.task("station_keeping"), "drift", TINY, records=folder)
+    assert [r["sha256"] for r in prov["records"]] == [provenance.sha256_file(published / w.file) for w in TINY.windows]
+    full = bg.evaluate_split(bg.task("station_keeping"), "drift", TINY, records=published)
     pick = [list(full["seed"]).index(s) for s in (0, 1, 32)]
     np.testing.assert_array_equal(out["results"]["score"], full["score"][pick])
     for row, window, score in zip(prov["launches"], (TINY.windows[0], TINY.windows[0], TINY.windows[1]), out["results"]["score"]):
@@ -153,10 +183,10 @@ def test_split_run_carries_its_provenance(folder, tmp_path):
     assert Config.load(tmp_path / "p.json") == cfg
 
 
-def test_evaluate_split_writes_provenance_and_returns_the_same(folder, tmp_path):
+def test_evaluate_split_writes_provenance_and_returns_the_same(published, tmp_path):
     task = bg.task("station_keeping")
-    plain = bg.evaluate_split(task, "drift", TINY, records=folder)
-    written = bg.evaluate_split(task, "drift", TINY, records=folder, out=tmp_path / "p.json", controller_version="v7")
+    plain = bg.evaluate_split(task, "drift", TINY, records=published)
+    written = bg.evaluate_split(task, "drift", TINY, records=published, out=tmp_path / "p.json", controller_version="v7")
     assert plain.keys() == written.keys()
     for k in set(plain) - {"seconds"}:  # wall time differs
         np.testing.assert_array_equal(plain[k], written[k])
@@ -185,7 +215,7 @@ def test_fleet_run_on_a_wind_is_custom_with_its_launches(tmp_path):
 
 
 def test_published_record_hashes_are_checked(folder, tmp_path, monkeypatch):
-    monkeypatch.setitem(provenance.RECORD_SHA256, TINY.windows[0].file, "0" * 64)
+    monkeypatch.setitem(splits.RECORD_SHA256, TINY.windows[0].file, "0" * 64)
     out = bg.evaluate_config(reference("station_keeping").replace(seeds=[0]), "drift", records=folder)
     assert out["provenance"]["label"] == "custom" and out["provenance"]["notes"]
     assert out["provenance"]["config"]["settings"]["environment"]["weather"] == "user"

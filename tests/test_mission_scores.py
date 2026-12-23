@@ -1,19 +1,18 @@
-"""The two extra fleet missions: what their scores count, and a tiny synthetic run of the pilot"""
+"""The two fleet missions: what their scores count, and what drift and greedy steering do"""
 
 import dataclasses
-import json
 
 import numpy as np
 import pytest
 
 from balloongym import mission_scores as scores
+from balloongym import missions
 from balloongym.wind import Wind, synthetic
-from scripts import mission_pilot as pilot
 
 pytestmark = pytest.mark.fast  # pytest -m fast: the contributors' subset
 
-TINY = pilot.PilotConfig(episode_hours=12, step_minutes=15, decide_minutes=60, n_balloons=2, region_radius_km=300, cell_km=50,
-                         n_sites=3, period_hours=6, open_hours=3, lookahead_hours=6, plan_step_minutes=60, n_altitudes=3)
+TINY = missions.FleetConfig(episode_hours=12, step_minutes=15, decide_minutes=60, n_balloons=2, region_radius_km=300, cell_km=50,
+                            n_sites=3, period_hours=6, open_hours=3, lookahead_hours=6, plan_step_minutes=60, n_altitudes=3)
 
 
 @pytest.fixture(scope="module")
@@ -26,6 +25,13 @@ def test_region_cells_have_the_disks_area_across_the_date_line():
     assert len(lat) * 100 == pytest.approx(np.pi * 300**2, rel=0.01)
     assert scores.within(5.0, 0.0, lat, lon, 302.0).all()
     assert lon.min() < 5 and lon.max() > 355
+
+
+def test_a_point_exactly_on_the_radius_is_outside():
+    lat, lon = np.array([0.0]), np.array([10.3])
+    on = scores.EARTH_RADIUS_KM * np.arccos(scores.closeness(0.0, 10.0, lat, lon)[0])
+    assert not scores.within(0.0, 10.0, lat, lon, on * (1 - 1e-9)).any() and scores.within(0.0, 10.0, lat, lon, on * (1 + 1e-9)).all()
+    assert not scores.within(0.0, 10.0, [0.0], [10.0], 0.0).any()  # strictly within
 
 
 def test_overlapping_footprints_count_once():
@@ -60,51 +66,24 @@ def test_windows_sit_one_in_each_period():
     np.testing.assert_allclose(w[..., 1] - w[..., 0], 6.0)
 
 
-def test_tiny_run_is_paired_and_repeatable(wind):
-    out = pilot.run(TINY, wind, [0])
-    assert [(r["task"], r["controller"]) for r in out["rows"]] == [(t, c) for t in pilot.TASKS for c in pilot.CONTROLLERS]
-    assert len({r["start_hours"] for r in out["rows"]}) == 1
-    for task in pilot.TASKS:
-        assert 0 <= out["summary"][task]["steer"]["mean"] <= 1
-    assert pilot.run(TINY, wind, [0])["rows"] == out["rows"]
-
-
 def test_drift_keeps_altitude_and_steering_changes_it(wind):
-    launch = pilot.draw(1, TINY, wind)
-    drift = pilot.fly("area", "drift", TINY, wind, launch)
-    steer = pilot.fly("area", "steer", TINY, wind, launch)
+    launch = missions.draw(1, TINY, wind)
+    drift = missions.fly("area", "drift", TINY, wind, launch)
+    steer = missions.fly("area", "steer", TINY, wind, launch)
     assert drift["lat"].shape == steer["lat"].shape == (48, 2)
     assert np.all(drift["targets"] == drift["targets"][0])
     assert not np.all(steer["targets"] == drift["targets"])
 
 
-@pytest.mark.parametrize("task", pilot.TASKS)
+@pytest.mark.parametrize("task", missions.TASKS)
 def test_steering_never_reads_the_true_wind(wind, task):
-    launch = pilot.draw(1, TINY, wind)
+    launch = missions.draw(1, TINY, wind)
     other = Wind(wind.truth._replace(uv=-wind.truth.uv), wind.earlier)
-    a, b = (pilot.fly(task, "steer", TINY, w, launch) for w in (wind, other))
+    a, b = (missions.fly(task, "steer", TINY, w, launch) for w in (wind, other))
     np.testing.assert_array_equal(a["targets"][0], b["targets"][0])  # the same choice from the same place
     assert not np.allclose(a["lat"], b["lat"])  # but flown in different true winds
 
 
-def test_ble_balloon_runs(wind):
-    cfg = dataclasses.replace(TINY, episode_hours=2, period_hours=2, open_hours=1, lookahead_hours=2, physics="ble")
-    out = pilot.run(cfg, wind, [0], tasks=("targets",))
-    assert all(r["failed"] == 0 for r in out["rows"])
-
-
-def test_cli_on_a_record_file(wind, tmp_path):
-    t = wind.truth
-    record = tmp_path / "tiny.npz"
-    np.savez(record, u=np.asarray(t.uv[..., 0])[..., :-1], v=np.asarray(t.uv[..., 1])[..., :-1], hours=np.asarray(t.hours),
-             altitude_km=np.asarray(t.altitude_km), latitude=np.asarray(t.lat), longitude=np.asarray(t.lon)[:-1])
-    args = ["--wind", str(record), "--task", "area", "--seeds", "0", "--out", str(tmp_path / "out.json")]
-    for name, value in dataclasses.asdict(TINY).items():
-        args += ["--" + name.replace("_", "-"), str(value)]
-    pilot.main(args)
-    assert json.loads((tmp_path / "out.json").read_text())["summary"]["area"]["metric"] == "coverage"
-
-
 def test_a_record_without_history_is_refused(wind):
     with pytest.raises(ValueError, match="history"):
-        pilot.draw(0, dataclasses.replace(TINY, episode_hours=48), wind)
+        missions.draw(0, dataclasses.replace(TINY, episode_hours=48), wind)

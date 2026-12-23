@@ -1,0 +1,342 @@
+{
+ "along_launches": {
+  "persistence_rms": 5.239740905874342,
+  "persistence_rms_launch_median": 5.03941535949707,
+  "stored_rms_at_3.2": 3.232587239764064
+ },
+ "config": {
+  "altitude_km": 1.3,
+  "horizontal_km": 544.0,
+  "hours": 9.1,
+  "n_features": 256,
+  "sigma": 3.2
+ },
+ "key": 20261216,
+ "launches": 128,
+ "records": [
+  {
+   "file": "era5_tropics_2019-01_l18_6h.npy",
+   "index": 0,
+   "key": [
+    20261216,
+    0
+   ],
+   "record": "runs/records/era5_train/era5_tropics_2019-01_l18_6h.npz",
+   "record_sha256": "a2fd0e92d570d95856993851a5fa57189aa885907a21e55522a1ff246b5116d6",
+   "rms_all": 3.368903636932373,
+   "rms_band": 3.3627419471740723,
+   "sha256": "e78cf820dead79d18f4ee80c56900683091e964ab8527cff5f0005148beacd66",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2019-04_l18_6h.npy",
+   "index": 1,
+   "key": [
+    20261216,
+    1
+   ],
+   "record": "runs/records/era5_train/era5_tropics_2019-04_l18_6h.npz",
+   "record_sha256": "c39a5c22dd4d3a391e265db8aec9cbe8b7cd6a59ee9ce2ed91b2b067e5d120e6",
+   "rms_all": 3.1760575771331787,
+   "rms_band": 3.1643941402435303,
+   "sha256": "07a8271f12e14d9ef99f4c5200b7608fe55d3bd93d0e826b9e2550d24e37f6f0",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2019-07_l18_6h.npy",
+   "index": 2,
+   "key": [
+    20261216,
+    2
+   ],
+   "record": "runs/records/era5_train/era5_tropics_2019-07_l18_6h.npz",
+   "record_sha256": "5911da0f55df54e59503c7da4cc73d680d3f1a3ef77b4c806b1e6f0b97b33f28",
+   "rms_all": 3.1402225494384766,
+   "rms_band": 3.144887924194336,
+   "sha256": "45c0141a93d64cddd8e1493252a97939e410b617fc795ebe8d241e920c3c132e",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-01_l18_6h.npy",
+   "index": 3,
+   "key": [
+    20261216,
+    3
+   ],
+   "persistence_rms_band": 5.102712154388428,
+   "persistence_rms_band_after_24h": 5.272552013397217,
+   "record": "runs/records/era5_val/era5_tropics_2021-01_l18_6h.npz",
+   "record_sha256": "52dc0185d05ae14efd392702054e820d4429da44045d4df08ff88a419ee91d6f",
+   "rms_all": 3.3026750087738037,
+   "rms_band": 3.2962944507598877,
+   "sha256": "3ffb8f429c33550565938252ef7de2b2cc914f7c9067f2cb2b10ee2470530caa",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-02_l18_6h.npy",
+   "index": 4,
+   "key": [
+    20261216,
+    4
+   ],
+   "persistence_rms_band": 5.440961837768555,
+   "persistence_rms_band_after_24h": 5.606938362121582,
+   "record": "runs/records/era5_val/era5_tropics_2021-02_l18_6h.npz",
+   "record_sha256": "19645b30ff5ce134766f365d56fc603459a298ef3f12b47a74f81ae48a7db96c",
+   "rms_all": 3.2556381225585938,
+   "rms_band": 3.260805130004883,
+   "sha256": "31a88fb89a542269c6c3b3b30bd2a9e2c0dd6678505a7207bf99479c1a73e1e2",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-03_l18_6h.npy",
+   "index": 5,
+   "key": [
+    20261216,
+    5
+   ],
+   "persistence_rms_band": 4.7394328117370605,
+   "persistence_rms_band_after_24h": 4.864368438720703,
+   "record": "runs/records/era5_val/era5_tropics_2021-03_l18_6h.npz",
+   "record_sha256": "1e6613c1ae10208439d50ed299e4644425383c383772a2a61efc6dd56d3d09de",
+   "rms_all": 3.1704647541046143,
+   "rms_band": 3.15677809715271,
+   "sha256": "a71ccbe57ea0776e98ce7dc5e134eb57507f31dd322c79292c7e70687895e5a8",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-04_l18_6h.npy",
+   "index": 6,
+   "key": [
+    20261216,
+    6
+   ],
+   "persistence_rms_band": 4.829145431518555,
+   "persistence_rms_band_after_24h": 4.962874412536621,
+   "record": "runs/records/era5_val/era5_tropics_2021-04_l18_6h.npz",
+   "record_sha256": "c32cc7726950a6d8e4747f1cc6d1ae66ac4bf167f8915479762d4314ba26080f",
+   "rms_all": 3.154285192489624,
+   "rms_band": 3.1348366737365723,
+   "sha256": "1f0cd8c788732511a3862ce89f6b7b35663f57d5bdc45aa7edae4c35712a5a3a",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-05_l18_6h.npy",
+   "index": 7,
+   "key": [
+    20261216,
+    7
+   ],
+   "persistence_rms_band": 5.252613067626953,
+   "persistence_rms_band_after_24h": 5.4026031494140625,
+   "record": "runs/records/era5_val/era5_tropics_2021-05_l18_6h.npz",
+   "record_sha256": "4ac799f55ce8fa80463ac292ec0eb44a27504c4c7fd8f31ed35c1b8c8dd3865d",
+   "rms_all": 3.2087326049804688,
+   "rms_band": 3.2094271183013916,
+   "sha256": "4c7edbcd87a5b6721ce7139f7ccf6654d4c49a4ba6960be65d03ffbe16fb5912",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-06_l18_6h.npy",
+   "index": 8,
+   "key": [
+    20261216,
+    8
+   ],
+   "persistence_rms_band": 5.261063575744629,
+   "persistence_rms_band_after_24h": 5.426079273223877,
+   "record": "runs/records/era5_val/era5_tropics_2021-06_l18_6h.npz",
+   "record_sha256": "f3ba293ea675ba3723a14db905b927d170613dc6e409b7e889e6a8e588f3c398",
+   "rms_all": 3.3760156631469727,
+   "rms_band": 3.3844802379608154,
+   "sha256": "dcc664cbbf0cc313faeea5e7d304dc7bbada1cb00598a28e09872ae2aac30ad0",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-07_l18_6h.npy",
+   "index": 9,
+   "key": [
+    20261216,
+    9
+   ],
+   "persistence_rms_band": 5.0527143478393555,
+   "persistence_rms_band_after_24h": 5.20436429977417,
+   "record": "runs/records/era5_val/era5_tropics_2021-07_l18_6h.npz",
+   "record_sha256": "0915627eb75bbaa5d0738b89a7d8379ba8a53128532407edf7ab89a2ed169b63",
+   "rms_all": 3.1305503845214844,
+   "rms_band": 3.1234405040740967,
+   "sha256": "665ff06997d63d0f4edd8c37fe2fd9cfca7569fdf97e10236c3e5d1910e24507",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-08_l18_6h.npy",
+   "index": 10,
+   "key": [
+    20261216,
+    10
+   ],
+   "persistence_rms_band": 5.011268615722656,
+   "persistence_rms_band_after_24h": 5.140542030334473,
+   "record": "runs/records/era5_val/era5_tropics_2021-08_l18_6h.npz",
+   "record_sha256": "57cb55bd43ce7a01579338cfc7a377581e4b7b0c2d08721408def7da98131c41",
+   "rms_all": 3.188969373703003,
+   "rms_band": 3.1968889236450195,
+   "sha256": "3ca4df3a7a62b3c5ebfa65229098c264ba078f61c70cea507d4f845acc666843",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-09_l18_6h.npy",
+   "index": 11,
+   "key": [
+    20261216,
+    11
+   ],
+   "persistence_rms_band": 5.234055042266846,
+   "persistence_rms_band_after_24h": 5.384254455566406,
+   "record": "runs/records/era5_val/era5_tropics_2021-09_l18_6h.npz",
+   "record_sha256": "f2f4eacc84da3506498c9833109d96af4154846519ba18ebd687311c12e6ba2d",
+   "rms_all": 3.3482308387756348,
+   "rms_band": 3.3359830379486084,
+   "sha256": "504a58e6fa01d79fb5d63168c9d67828cbb3c2295eacfe72a61380824fcb641c",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-10_l18_6h.npy",
+   "index": 12,
+   "key": [
+    20261216,
+    12
+   ],
+   "persistence_rms_band": 5.396492958068848,
+   "persistence_rms_band_after_24h": 5.554283142089844,
+   "record": "runs/records/era5_val/era5_tropics_2021-10_l18_6h.npz",
+   "record_sha256": "ec66f37ea56232c211e168f507a48456fb6675ed6fd3da4124895d0a7409ce0a",
+   "rms_all": 3.2389442920684814,
+   "rms_band": 3.2268741130828857,
+   "sha256": "fa49027df9b68148a9029a94bc261c469d62675b7fddc05b7500327200bf8fb8",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-11_l18_6h.npy",
+   "index": 13,
+   "key": [
+    20261216,
+    13
+   ],
+   "persistence_rms_band": 4.837582111358643,
+   "persistence_rms_band_after_24h": 4.978771686553955,
+   "record": "runs/records/era5_val/era5_tropics_2021-11_l18_6h.npz",
+   "record_sha256": "4bb4ba86b7ad93d282f5c1bc1c71796d1aeccf30cb4799712c44566e4b7392a0",
+   "rms_all": 2.9504194259643555,
+   "rms_band": 2.9693357944488525,
+   "sha256": "cdfda81a18671f361a2f8c353e10b6606074d3b9be3b14bc0bbbc2ea7de1dfc4",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  },
+  {
+   "file": "era5_tropics_2021-12_l18_6h.npy",
+   "index": 14,
+   "key": [
+    20261216,
+    14
+   ],
+   "persistence_rms_band": 5.010965347290039,
+   "persistence_rms_band_after_24h": 5.15824031829834,
+   "record": "runs/records/era5_val/era5_tropics_2021-12_l18_6h.npz",
+   "record_sha256": "1e921411800474357a4c3b3f1679862ef3dc7d3aa16a507fac4c0625678a57bb",
+   "rms_all": 3.2250559329986572,
+   "rms_band": 3.22404408454895,
+   "sha256": "aad3e46201ac9691b4a0dd16cc07695ba8536eda8fc2dd49806672bd19f6c1a4",
+   "shape": [
+    41,
+    18,
+    61,
+    361,
+    2
+   ]
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+BalloonGym
+Copyright 2026 The BalloonGym Authors
+
+This product includes software derived from the Balloon Learning Environment
+(https://github.com/google/balloon-learning-environment), Copyright 2022 The Balloon Learning Environment Authors,
+licensed under the Apache License, Version 2.0. The derived parts, re-implemented in JAX and modified, are:
+
+    balloongym/physics.py          the powered superpressure balloon, its power system and its safety layers
+    balloongym/sim/station_env.py  the form of station keeping's observation and reward
+    balloongym/sim/qrdqn.py        the QR-DQN agent's settings and exploration
+    balloongym/sim/degrade.py      the parameters of the "gp_ble" and "simplex" random winds
+
+The benchmark's weather records and the forecast-error covariance in balloongym/sim/data contain modified Copernicus
+Climate Change Service information (ERA5; Hersbach et al., 2020, https://doi.org/10.1002/qj.3803). Neither the European
+Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains.
+
+The paper's comparison of ERA5 with balloon flights uses the Loon Stratospheric Sensor Data (Rhodes and Candido, 2021,
+https://doi.org/10.5281/zenodo.5119968), licensed under Creative Commons Attribution 4.0 (CC BY 4.0). Files under
+paper/loon hold statistics derived from it.

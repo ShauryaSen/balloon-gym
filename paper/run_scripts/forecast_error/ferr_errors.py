@@ -1,4 +1,4 @@
-"""ferr1: one stored forecast-error field per record, drawn once from the simulator's GP kernel at sigma 3.2 m/s.
+"""One stored forecast-error field per record, drawn once from the simulator's GP kernel at sigma 3.2 m/s.
 
     JAX_PLATFORMS=cpu python scripts/ferr_errors.py --out ERRORS_DIR RECORD.npz ...
 

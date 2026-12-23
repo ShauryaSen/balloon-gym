@@ -1,12 +1,12 @@
-"""Score PPO station-keeping policies (scripts/transfer_train_ppo.py) with the existing scorer, scripts/transfer_eval.py.
+"""Score PPO station-keeping policies (scripts/transfer_train_ppo.py) with scripts/transfer_eval.py's scorer.
 
     python scripts/transfer_eval_ppo.py --manifest records/era5_test_coarse/manifest.json --sigma-ms 3.2 --coast \
-        --policy limited-s1=runs/ppo1/full-limited-s1/params_best.npz --out scores/ppo1/limited.jsonl
+        --policy limited-s1=runs/ppo-limited-s1/params_best.npz --out scores/ppo.jsonl
 
 transfer_eval.py runs unchanged: the same manifest checks, launches, padding, sigma and rows. Only its three
 policy hooks are swapped: load_policy reads a PPO params .npz (checking its shapes against PPOConfig's network),
 coast_params gives a PPO network whose greedy action is always STAY, and make_scorer flies PPO's greedy action
-through transfer_train_ppo.evaluate (qrdqn.evaluate with the action swapped, held for PPOConfig.repeat steps).
+through ppo_station.evaluate, each command held for PPOConfig.repeat steps.
 Read config.json beside each checkpoint, or pass --ppo-config PATH for standalone weights.
 Every policy must agree on the decision interval. Network shapes cannot identify it.
 """
@@ -17,13 +17,13 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from balloongym.sim import station_env  # noqa: E402
-from scripts import transfer_eval  # noqa: E402
-from scripts.transfer_train_ppo import PPOConfig, evaluate, init_params, unflatten  # noqa: E402
+from balloongym import policies
+from balloongym.sim import station_env
+from balloongym.sim.ppo_station import PPOConfig, evaluate, init_params
+from scripts import transfer_eval
 
 SHAPES = None
 
@@ -37,9 +37,9 @@ def template(n_levels: int, config: PPOConfig) -> dict:
 
 
 def load_policy(path: str, _qr_template) -> dict:
-    with np.load(path) as f:
-        params = unflatten({k: f[k] for k in f.files})
-    transfer_eval._need(_shapes(params) == SHAPES, f"{path}: not a PPO policy of the frozen network (want {SHAPES})")
+    params = policies.load_policy(path)
+    transfer_eval._need(policies.learner(params) == "station ppo" and _shapes(params) == SHAPES,
+                        f"{path}: not a PPO policy of this network (want {SHAPES})")
     return jax.tree.map(lambda x: jnp.asarray(x, jnp.float32), params)
 
 

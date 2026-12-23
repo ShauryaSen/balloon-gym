@@ -1,32 +1,31 @@
-"""One configuration for every benchmark mission, its settings in the paper's five categories.
+"""One configuration for each benchmark mission: its settings in five categories, and how it is evaluated.
 
     import balloongym as bg
-    ref = bg.reference("area_coverage")              # the paper's reference configuration, versioned
+    ref = bg.reference("area_coverage")              # the reference configuration, versioned
     two = ref.replace(n_balloons=2)                  # or bg.config("area_coverage", n_balloons=2)
     two.label, two.diff(ref)                         # "custom", {"balloon.n_balloons": (2, 4)}
-    mission = two.build()                            # the Mission (or station keeping's Task) bg.task gives
+    mission = two.build()                            # what bg.task("area_coverage", n_balloons=2) gives
     two.save("two.json"); bg.Config.load("two.json") == two
-    res = two.evaluate("steer", records="records/era5_test_coarse", out="steer.json")   # scores and provenance
+    res = two.evaluate("greedy_steering", records="records/era5_test_coarse", out="steer.json")   # scores and provenance
 
-Categories (CATEGORIES), each holding the underlying settings under their own names:
+Categories (CATEGORIES), each holding settings under the names bg.task and gym.make take:
 
     mission       objective, duration, scoring geometry, sites and their windows
     balloon       dynamics, physical limits, count, initial formation
     environment   launch place and time, weather source
-    information   forecast, sensing, what the belief keeps and shares
+    information   forecast, sensing, what each balloon may read
     controller    decision interval, memory, action form; the reference controllers' own settings
 
 and evaluation: the launch split, explicit seeds (None: the split's own) and the metric.
 
-Station keeping's settings are make_task's parameters, Task's own fields, the TaskConfig fields in
-STATION_OVERRIDES and episode_hours; the fleet missions' are PilotConfig's and Mission's fields. Fields are read
-with dataclasses.fields, so a new field is a setting at once, with its default as its reference value; one
-missing from STATION_CATEGORY or FLEET_CATEGORY lands in "uncategorised" (tests/test_config.py fails on any).
+Station keeping's settings are make_task's (balloongym.tasks), the fleet missions' are the fields of
+missions.FleetConfig and missions.Mission. A value with two names is held under one of them: physics="powered" as "ble",
+planning="independent" as "own", sharing="private" as "own" and, on the fleet missions, sharing="shared" as "fleet".
 
 The label is "reference" when every evaluation condition equals the mission's reference (REFERENCE_VERSION),
-else "custom". Settings in RECIPE belong to one reference controller (the steering rule, the reference MPC's
-planning) and change nothing another controller sees: diff shows them, the label ignores them. Both the test
-(test2022) and validation (valid2021) launch lists are reference lists; a subset of either is custom.
+else "custom". Settings in RECIPE belong to one reference controller (greedy steering, model predictive control) and
+change nothing another controller sees: diff shows them, the label ignores them. Both the test (test2022) and
+validation (valid2021) launch lists are reference lists; a subset of either is custom.
 """
 
 from __future__ import annotations
@@ -40,24 +39,25 @@ from pathlib import Path
 from typing import Any
 
 from balloongym import missions, splits
+from balloongym.missions import FLEET
 from balloongym.tasks import Task, make_task
 
 REFERENCE_VERSION = "1"  # bump with any change to a reference value; old results keep their version
 BENCHMARK = ("station_keeping", "area_coverage", "targeted_observation")
-FLEET = {"area_coverage": "area", "targeted_observation": "targets"}
 CATEGORIES = ("mission", "balloon", "environment", "information", "controller")
 METRIC = {"station_keeping": "twr50", "area_coverage": "coverage", "targeted_observation": "visit_fraction"}
 METRICS = {"station_keeping": ("twr50",), "area_coverage": missions.METRICS["area"], "targeted_observation": missions.METRICS["targets"]}
 WEATHER = "era5"  # the split's own ERA5 records (balloongym.splits); any other value is custom weather
 
-STATION_OVERRIDES = ("arrival_km", "lat_band")  # the simulator TaskConfig fields station keeping exposes
+STATION_OVERRIDES = ("arrival_km", "lat_band")  # the simulator TaskConfig fields that are settings
 STRUCTURAL = ("name", "objective", "task", "balloon", "planner", "belief")  # Task fields make_task derives
 
 STATION_CATEGORY = {
     "episode_hours": "mission", "arrival_km": "mission",
     "n_balloons": "balloon", "physics": "balloon",
     "starts": "environment", "day_of_year": "environment", "lat_band": "environment", "weather": "environment",
-    "sigma_ms": "information", "sharing": "information", "kernel": "information",
+    "sigma_ms": "information", "sharing": "information", "kernel": "information", "forecast": "information",
+    "physics_features": "information",
     "step_minutes": "controller", "planning": "controller",
     "station": "mission", "launch": "balloon",
     "launch_hours": "environment", "launch_utc": "environment", "record_utc": "environment",
@@ -65,10 +65,11 @@ STATION_CATEGORY = {
 FLEET_CATEGORY = {
     "episode_hours": "mission", "region_radius_km": "mission", "cell_km": "mission", "area_footprint_km": "mission",
     "n_sites": "mission", "target_footprint_km": "mission", "period_hours": "mission", "open_hours": "mission",
+    "window_hours": "mission",
     "step_minutes": "balloon", "n_balloons": "balloon", "spread_km": "balloon", "climb_km_per_3h": "balloon", "physics": "balloon",
     "lat_min": "environment", "lat_max": "environment", "day_of_year": "environment", "weather": "environment",
-    "sigma_ms": "information", "features": "information",
-    "decide_minutes": "controller", "memory": "controller", "action": "controller", "lookahead_hours": "controller",
+    "sigma_ms": "information", "features": "information", "physics_features": "information",
+    "decide_minutes": "controller", "memory": "controller", "action": "controller", "planning": "controller", "lookahead_hours": "controller",
     "plan_step_minutes": "controller", "n_altitudes": "controller", "proximity_km": "controller", "proximity_weight": "controller",
     "centre": "mission", "sites": "mission", "windows": "mission",
     "formation": "balloon", "launch": "balloon", "launch_centre": "balloon", "soc_floor": "balloon", "start_soc": "balloon",
@@ -77,7 +78,7 @@ FLEET_CATEGORY = {
     "launch_hours": "environment", "launch_utc": "environment", "record_utc": "environment",
 }
 RECIPE = {"station_keeping": frozenset({"planning"}),
-          "area_coverage": frozenset({"lookahead_hours", "plan_step_minutes", "n_altitudes", "proximity_km", "proximity_weight"})}
+          "area_coverage": frozenset({"planning", "lookahead_hours", "plan_step_minutes", "n_altitudes", "proximity_km", "proximity_weight"})}
 RECIPE["targeted_observation"] = RECIPE["area_coverage"]
 
 PINNED = {
@@ -88,7 +89,7 @@ PINNED = {
                              "period_hours": 12.0, "target_footprint_km": 50.0, "episode_hours": 48.0, "decide_minutes": 60.0,
                              "physics": "kinematic"},
 }
-"""The reference values CONFIGURATIONS.md states; every other setting's reference is today's default"""
+"""The reference values the paper states; every other setting's reference is its default"""
 EVALUATION = {"split": splits.TEST.name, "seeds": None}
 
 
@@ -107,23 +108,12 @@ def _station_fields() -> list[str]:
     return [f.name for f in dataclasses.fields(Task) if f.name not in STRUCTURAL and f.name not in params]
 
 
-def _fleet_sources() -> dict[str, str]:
-    """Each fleet setting's home: "pilot" (PilotConfig) or "mission" (Mission)"""
-    out = {f.name: "pilot" for f in dataclasses.fields(missions.PilotConfig)}
-    for f in dataclasses.fields(missions.Mission):
-        if f.name in ("task", "cfg"):
-            continue
-        if f.name in out:
-            raise TypeError(f"{f.name} is a field of both PilotConfig and Mission: the configuration needs one home per setting")
-        out[f.name] = "mission"
-    return out
-
-
 def setting_names(mission: str) -> list[str]:
     """Every setting of a mission's configuration, in order"""
     if mission == "station_keeping":
-        return list(dict.fromkeys([*_station_params(), *_station_fields(), *STATION_OVERRIDES, "episode_hours", "weather"]))
-    return [*_fleet_sources(), "weather"]
+        return [*_station_params(), *_station_fields(), *STATION_OVERRIDES, "weather"]
+    names = [f.name for cls in (missions.FleetConfig, missions.Mission) for f in dataclasses.fields(cls)]
+    return [*(n for n in names if n not in ("task", "cfg")), "weather"]
 
 
 def category_of(mission: str, name: str) -> str:
@@ -154,32 +144,13 @@ def _round(x: float) -> float:
     return float(round(float(x), 9))
 
 
-def _station_values(task: Task) -> dict[str, Any]:
-    """Station keeping's settings read back from a Task"""
-    sig = inspect.signature(make_task).parameters
-    task_fields = {f.name for f in dataclasses.fields(Task)}
-    out: dict[str, Any] = {}
-    for name in _station_params():
-        if name == "n_balloons":
-            out[name] = task.n_balloons
-        elif name == "sigma_ms":
-            out[name] = _round(task.belief.sigma)
-        elif name == "step_minutes":
-            out[name] = _round(task.step_minutes)
-        elif name in task_fields:
-            out[name] = getattr(task, name)
-        else:
-            out[name] = sig[name].default
-    for name in _station_fields():
-        out[name] = getattr(task, name)
-    for name in STATION_OVERRIDES:
-        out[name] = getattr(task.task, name)
-    out["episode_hours"] = _round(task.episode_hours)
-    return out
-
-
-def _fleet_values(m: missions.Mission) -> dict[str, Any]:
-    return {name: getattr(m.cfg if home == "pilot" else m, name) for name, home in _fleet_sources().items()}
+def _values(task: Task | missions.Mission) -> dict[str, Any]:
+    """Every setting but the weather, read back from a Task or Mission"""
+    if isinstance(task, missions.Mission):
+        return {n: getattr(task.cfg if hasattr(task.cfg, n) else task, n) for n in setting_names(task.name) if n != "weather"}
+    out = {n: getattr(task, n) for n in (*_station_params(), *_station_fields()) if n != "sigma_ms"}
+    out |= {n: getattr(task.task, n) for n in STATION_OVERRIDES}
+    return out | {"sigma_ms": _round(task.belief.sigma), "step_minutes": _round(task.step_minutes), "episode_hours": _round(task.episode_hours)}
 
 
 def _grouped(mission: str, flat: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -200,6 +171,13 @@ class Config:
     settings: dict  # {category: {setting: value}}
     evaluation: dict  # {"split": a splits name or None, "seeds": None (the split's) or a tuple of launch seeds}
     version: str = REFERENCE_VERSION
+
+    @staticmethod
+    def _checked(mission: str, flat: dict[str, Any], evaluation: dict, version: str) -> Config:
+        """The configuration of these settings, built once to check them and to hold each value under its stored name"""
+        evaluation = _evaluation(mission, evaluation)
+        built = Config(mission, _grouped(mission, flat), evaluation, version).build()
+        return Config(mission, _grouped(mission, {**_values(built), "weather": flat["weather"]}), evaluation, version)
 
     # --- reading -----------------------------------------------------------------------------------------------
 
@@ -239,9 +217,7 @@ class Config:
                 flat[key] = value
             else:
                 raise ValueError(f"{self.mission} has no setting {key!r}; its settings are {sorted(flat)}")
-        new = Config(self.mission, _grouped(self.mission, flat), _evaluation(self.mission, evaluation), self.version)
-        new.build()
-        return new
+        return Config._checked(self.mission, flat, evaluation, self.version)
 
     # --- building ----------------------------------------------------------------------------------------------
 
@@ -250,31 +226,18 @@ class Config:
         flat = {k: _frozen(v) for k, v in self.flat().items()}
         flat.pop("weather", None)
         if self.mission in FLEET:
-            homes = _fleet_sources()
-            pilot = {k: v for k, v in flat.items() if homes.get(k) == "pilot"}
-            rest = {k: v for k, v in flat.items() if homes.get(k) == "mission"}
-            return missions.Mission(FLEET[self.mission], cfg=missions.PilotConfig(**pilot), **rest).check()
-        params = {k: flat[k] for k in _station_params()}
-        moves = flat["episode_hours"] * 60.0 / params["step_minutes"]
-        if abs(moves - round(moves)) > 1e-6:
-            raise ValueError(f"a {params['step_minutes']:g} min step does not divide a {flat['episode_hours']:g} h episode")
-        overrides = {k: flat[k] for k in STATION_OVERRIDES}
-        task = make_task(self.mission, **params, **overrides, n_moves=round(moves))
-        extra = {k: flat[k] for k in _station_fields()}
-        return dataclasses.replace(task, **extra) if extra else task
+            return missions.make_mission(self.mission, **flat)
+        extra = {k: flat.pop(k) for k in _station_fields()}
+        return dataclasses.replace(make_task(self.mission, **flat), **extra)
 
     @staticmethod
     def of(task: Task | missions.Mission, split: str | None = EVALUATION["split"], seeds=None) -> Config:
         """The configuration of a Task or Mission built elsewhere (bg.task, make_task); ValueError if it carries
         settings the configuration cannot hold"""
-        if isinstance(task, missions.Mission):
-            name = {v: k for k, v in FLEET.items()}[task.task]
-            flat = _fleet_values(task)
-        elif isinstance(task, Task) and task.name == "station_keeping":
-            name, flat = "station_keeping", _station_values(task)
-        else:
-            raise ValueError(f"not a benchmark mission: {getattr(task, 'name', task)!r} (one of {BENCHMARK})")
-        flat["weather"] = WEATHER
+        name = getattr(task, "name", None)
+        if name not in BENCHMARK:
+            raise ValueError(f"not a benchmark mission: {name or task!r} (one of {BENCHMARK})")
+        flat = {**_values(task), "weather": WEATHER}
         cfg = Config(name, _grouped(name, flat), _evaluation(name, {"split": split, "seeds": seeds}))
         if cfg.build() != task:
             raise ValueError("this task has settings outside the configuration (e.g. a TaskConfig override other than "
@@ -308,7 +271,7 @@ class Config:
         recipe = RECIPE[self.mission]
         out = {k: v for k, v in out.items() if k.split(".", 1)[-1] not in recipe}
         if self.evaluation.get("split") in splits.SPLITS and self.evaluation.get("seeds") is None:
-            out.pop("evaluation.split", None)  # the validation and test launch lists are both the paper's
+            out.pop("evaluation.split", None)  # the validation and test launch lists are both reference lists
         return out
 
     @property
@@ -365,9 +328,7 @@ class Config:
                     raise ValueError(f"{mission} has no setting {name!r} (saved by another version of balloongym?)")
                 flat[name] = _frozen(value)
         evaluation = {k: v for k, v in data.get("evaluation", {}).items() if not (k == "metric" and v == METRIC[mission])}
-        cfg = Config(mission, _grouped(mission, flat), _evaluation(mission, evaluation), str(data.get("version", REFERENCE_VERSION)))
-        cfg.build()
-        return cfg
+        return Config._checked(mission, flat, evaluation, str(data.get("version", REFERENCE_VERSION)))
 
     # --- running -----------------------------------------------------------------------------------------------
 
@@ -410,22 +371,14 @@ def _evaluation(mission: str, given: dict) -> dict:
     return out
 
 
-def _default(mission: str) -> Task | missions.Mission:
-    if mission in FLEET:
-        return missions.Mission(FLEET[mission]).check()
-    return make_task(mission)
-
-
 def reference(mission: str, version: str = REFERENCE_VERSION) -> Config:
-    """The mission's reference configuration (PINNED over today's defaults), evaluated on the 2022 test launches"""
+    """The mission's reference configuration evaluated on the 2022 test launches"""
     if mission not in BENCHMARK:
         raise ValueError(f"mission is one of {BENCHMARK}, not {mission!r}")
     if version != REFERENCE_VERSION:
         raise ValueError(f"this balloongym holds reference version {REFERENCE_VERSION}, not {version!r}")
-    built = _default(mission)
-    flat = _fleet_values(built) if mission in FLEET else _station_values(built)
-    flat.update(PINNED[mission])
-    flat["weather"] = WEATHER
+    built = missions.make_mission(mission) if mission in FLEET else make_task(mission)
+    flat = {**_values(built), **PINNED[mission], "weather": WEATHER}
     return Config(mission, _grouped(mission, flat), _evaluation(mission, dict(EVALUATION)), REFERENCE_VERSION)
 
 

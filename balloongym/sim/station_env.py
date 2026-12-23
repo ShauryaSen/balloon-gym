@@ -1,36 +1,35 @@
-"""Station keeping as an RL environment, BLE's way (decision 57), in JAX so thousands of balloons step at once
+"""Station keeping as a reinforcement learning environment in JAX, so thousands of balloons step at once.
 
-One balloon holds a station for 960 steps of 3 min. Each step it picks up, stay or down; it moves in the true
-wind; it reads the true wind where it is. The observation is BLE's Perciatelli features (`env/features.py`),
-cut to what our simulator has:
+One balloon holds a station for 960 steps of 3 min. Each step it picks up, stay or down, moves in the true wind and
+reads the true wind where it is. The observation and reward follow the Balloon Learning Environment (BLE, Google,
+Apache-2.0): its Perciatelli features, without those that describe the powered balloon:
 
     0       altitude, rescaled to [0, 1] over the band (BLE: pressure over its range)
     1, 2    sin and cos of the heading to the station, from north toward east
     3       distance to the station, squashed: d / (d + 250 km)
     4-6     the last command, one-hot: up, stay, down
-    then, for 2L - 1 slots centred on the balloon's level (L levels; slots past the band are (0, 1, 1), BLE's
-    "certain, wrong way, full speed"), three numbers per level of the belief's wind at the balloon:
+    then, for 2L - 1 slots centred on the balloon's level (L levels; slots past the band are (0, 1, 1), "certain,
+    wrong way, full speed"), three numbers per level of the corrected forecast at the balloon:
             its uncertainty, sd / sigma in [0, 1]
             the angle between it and the direction to the station, / pi
             its speed, squashed: s / (s + 30 m/s)
 
-Dropped, because our balloon has no power model: battery, solar angle and cycle, navigation paused, excess
-energy, power to use, pressure ratio.
+The corrected forecast is the posterior mean and standard deviation, at every level of the balloon's column, of the
+forecast given the balloon's readings (balloongym.sim.belief.MeasuredKernel). It uses the latest `memory` readings of
+one taken every `thin` steps: 48 of one every 18 min, the last 14.4 h.
 
-The belief is the forecast corrected by the readings with the measured K (balloon_sim.belief): the posterior
-mean and standard deviation at every level of the balloon's column. It conditions on the latest `memory`
-readings of one taken every `thin` steps (48 of one every 18 min, the last 14.4 h): older ones are past the
-measured 10.8 h time scale, and a fixed small set keeps each step's solve cheap (assumed adequate).
-
-Reward (BLE's `perciatelli_reward_function`, without its power penalty): 1 inside 50 km, else
-0.4 * 2^(-(d - 50) / 100) with d in km.
+The reward is BLE's without its power penalty: 1 within the radius, else 0.4 * 2^(-(d - radius) / 100 km).
+EnvConfig.reward_fn replaces it.
 """
 
-from typing import NamedTuple
+import types
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
 
+from balloongym import physics
 from balloongym.sim.belief import MeasuredKernel, _level_weights, _matern32, _measured_sideways
 from balloongym.sim.config import BalloonConfig
 from balloongym.sim.dynamics import EARTH_RADIUS_M, State, clip, distance_km, step
@@ -49,6 +48,8 @@ class EnvConfig(NamedTuple):
     thin: int = 6
     memory: int = 48
     reading_noise: float = 0.5
+    reads: bool = True  # False: the readings are set aside and the observation holds the forecast alone
+    reward_fn: Callable[[dict[str, Any]], Any] | None = None  # reward_fn(info) in place of the default (reward_at lists info)
 
 
 class EnvState(NamedTuple):
@@ -77,7 +78,6 @@ def reset(config: EnvConfig, start: State, station_lat: jax.Array, station_lon: 
 def _column(config: EnvConfig, forecast: WindField, s: EnvState) -> tuple[jax.Array, jax.Array]:
     """The belief's mean (L, 2) and sd / sigma (L,) at every level at the balloon"""
     levels = forecast.altitude_km
-    n = levels.shape[0]
     b = s.balloon
     prior = jax.vmap(lambda z: wind_at(forecast, b.lat, b.lon, z, b.hours))(levels)  # (L, 2)
     k = config.kernel
@@ -125,9 +125,30 @@ def observe(config: EnvConfig, forecast: WindField, s: EnvState) -> jax.Array:
     return jnp.concatenate([ambient, window.reshape(-1)]).astype(jnp.float32)
 
 
+def reward_at(config: EnvConfig, distance: jax.Array, altitude_km: jax.Array, action: jax.Array, move: jax.Array) -> jax.Array:
+    """The reward for ending step `move` at `distance` km from the station: config.reward_fn's, or the default. A fleet
+    passes one distance, altitude and action per balloon; the default counts the nearest balloon"""
+    if config.reward_fn is None:
+        d = jnp.min(distance)
+        return jnp.where(d <= config.radius_km, 1.0, 0.4 * jnp.exp2(-(d - config.radius_km) / 100.0))
+    info = {"distance_km": distance, "altitude_km": altitude_km, "action": action, "hours": move * config.balloon.step_hours,
+            "radius_km": config.radius_km}
+    return jnp.asarray(config.reward_fn(info), jnp.float32).reshape(())
+
+
 def reward(config: EnvConfig, s: EnvState) -> jax.Array:
-    d = distance_km(s.balloon.lat, s.balloon.lon, s.station_lat, s.station_lon)
-    return jnp.where(d <= config.radius_km, 1.0, 0.4 * jnp.exp2(-(d - config.radius_km) / 100.0))
+    b = s.balloon
+    return reward_at(config, distance_km(b.lat, b.lon, s.station_lat, s.station_lon), b.altitude_km, s.last, s.move)
+
+
+def after_move(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvState, b: State, action: jax.Array) -> EnvState:
+    """The state once the balloon has moved to `b`: the wind there read into the buffer when a reading is due"""
+    reading = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours) - wind_at(forecast, b.lat, b.lon, b.altitude_km, b.hours)
+    take = config.reads & ((s.move % config.thin) == 0)
+    i = jnp.where(take, s.count % config.memory, 0)
+    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)
+    return EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon),
+                    put(s.altitude_km, b.altitude_km), put(s.hours, b.hours), put(s.residual, reading), s.count + take)
 
 
 def env_step(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvState, action: jax.Array) -> tuple[EnvState, jax.Array, jax.Array, jax.Array]:
@@ -135,20 +156,15 @@ def env_step(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvSta
     cap = config.balloon.climb_cap_km
     climb = jnp.where(action == UP, cap, jnp.where(action == DOWN, -cap, 0.0))
     b = clip(truth, step(truth, s.balloon, climb, config.balloon.step_hours, config.balloon.substeps))
-    reading = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours) - wind_at(forecast, b.lat, b.lon, b.altitude_km, b.hours)
-    take = (s.move % config.thin) == 0
-    i = jnp.where(take, s.count % config.memory, 0)
-    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)
-    s = EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon), put(s.altitude_km, b.altitude_km),
-                 put(s.hours, b.hours), jnp.where(take, s.residual.at[i].set(reading), s.residual), s.count + take)
+    s = after_move(config, truth, forecast, s, b, action)
     return s, observe(config, forecast, s), reward(config, s), s.move >= config.n_moves
 
 
-# --- with BLE's balloon (balloongym.physics), for the trainer: only used when asked for --------------------------------
+# --- with the powered balloon (balloongym.physics), for the trainer -----------------------------------------------------
 
 
 class PhysMissions(NamedTuple):
-    """Launches for BLE's balloon: qrdqn.Missions plus each launch's day of the year at the record's hour 0 (its
+    """Launches for the powered balloon: qrdqn.Missions plus each launch's day of the year at the record's hour 0 (its
     fractional part the UTC time of day), which the sun needs"""
 
     start: State  # each field (M,)
@@ -158,7 +174,7 @@ class PhysMissions(NamedTuple):
 
 
 class PhysState(NamedTuple):
-    """EnvState with BLE's balloon alongside: its physics and the launch's day"""
+    """EnvState with the powered balloon alongside: its physics and the launch's day"""
 
     e: EnvState
     ph: object  # balloongym.physics.Physics
@@ -169,25 +185,12 @@ class PhysState(NamedTuple):
         return self.e.balloon
 
 
-def _record(config: EnvConfig, truth: WindField, forecast: WindField, s: EnvState, b: State, action: jax.Array) -> EnvState:
-    """env_step's lines after the move, for a balloon moved by balloongym.physics (as balloongym.env._after_move)"""
-    reading = wind_at(truth, b.lat, b.lon, b.altitude_km, b.hours) - wind_at(forecast, b.lat, b.lon, b.altitude_km, b.hours)
-    take = (s.move % config.thin) == 0
-    i = jnp.where(take, s.count % config.memory, 0)
-    put = lambda buffer, value: jnp.where(take, buffer.at[i].set(value), buffer)
-    return EnvState(b, s.station_lat, s.station_lon, s.move + 1, action, put(s.lat, b.lat), put(s.lon, b.lon), put(s.altitude_km, b.altitude_km),
-                    put(s.hours, b.hours), put(s.residual, reading), s.count + take)
-
-
 def ble_fns(ble_reward: bool = False):
-    """The environment functions qrdqn.make and qrdqn.evaluate take (`env_fns`) to fly BLE's balloon, exactly as
-    balloongym.env.StationEnv with physics="ble" flies it: BLE's actions (UP vents, DOWN pumps, held for the step,
-    through BLE's safety layers), the observation with physics.FEATURES appended, and the episode ending, terminal,
-    when the balloon fails. The day of the year comes with each launch (PhysMissions), not from the task.
-    ble_reward=True multiplies the reward by BLE's power penalty (physics.ble_reward_factor)."""
-    import types
-
-    from balloongym import physics
+    """The environment functions qrdqn.make and qrdqn.evaluate take (`env_fns`) to fly the powered balloon as
+    balloongym.env.StationEnv does: UP vents and DOWN pumps for the whole step, through the balloon's safety layers;
+    physics.FEATURES are appended to the observation; the episode ends, terminal, when the balloon fails. The day of
+    the year comes with each launch (PhysMissions), not from the task. ble_reward=True multiplies the reward by BLE's
+    power penalty (physics.ble_reward_factor)."""
 
     def reset_mission(config: EnvConfig, m: PhysMissions, i: jax.Array) -> PhysState:
         start = State(*(f[i] for f in m.start))
@@ -202,7 +205,7 @@ def ble_fns(ble_reward: bool = False):
     def step_fn(config: EnvConfig, truth: WindField, forecast: WindField, s: PhysState, action: jax.Array):
         """(next state, its observation, reward, episode over, terminal: the balloon failed)"""
         b, ph, applied = physics.act_applied(truth, s.e.balloon, s.ph, action, config.balloon.step_hours, s.day)
-        e = _record(config, truth, forecast, s.e, b, action)
+        e = after_move(config, truth, forecast, s.e, b, action)
         new = PhysState(e, ph, s.day)
         r = reward(config, e)
         if ble_reward:

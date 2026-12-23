@@ -1,12 +1,10 @@
-"""Score a trained fleet run and the drift and steer references on its own 2021 ERA5 validation launches. Never
-2022: it reads only the run's manifest.json "valid" panel, re-checks each file with transfer_train.describe as
-validation (ERA5 2021 only) and writes <run>/validation.json. This is the pilot's check of whether the learned
-policy beats steer before the full queue (v2/FLEET_TRANSFER.md, open decision 1).
+"""Score a trained fleet run and the drift and steer references on the run's own 2021 validation launches.
 
-    python scripts/transfer_fleet_valid.py runs/fleet1/fleet-targets-pilot-limited-s1-<job>
+    python scripts/transfer_fleet_valid.py runs/area-limited-s1
 
-Every controller flies the launches the trainer validated on, with the trainer's forecast (24 h persistence rebuilt
-from the record), and is scored by mission_pilot.score in float64, as transfer_fleet_eval scores the test.
+It reads only the "valid" records of the run's manifest.json, checks each again as transfer_train.describe does (ERA5,
+2021 only), flies every controller on the launches the trainer validated on, with the trainer's forecast (24 h
+persistence rebuilt from the record), and writes <run>/validation.json. Scores are missions.score's.
 """
 
 from __future__ import annotations
@@ -18,8 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from balloongym import missions
 from balloongym import wind as winds
-from scripts import mission_pilot as pilot
 from scripts import transfer_fleet_train as ft
 from scripts.transfer_train import describe
 
@@ -47,11 +45,11 @@ def main(argv=None) -> dict:
             _, lat, lon = evaluate(params, wind.truth, wind.earlier, launches)
             lat, lon = np.asarray(lat, float), np.asarray(lon, float)
             for i, launch in enumerate(drawn):
-                values = pilot.score(task, cfg, launch, {"lat": lat[i], "lon": lon[i], "hours": hours})
+                values = missions.score(task, cfg, launch, {"lat": lat[i], "lon": lon[i], "hours": hours})
                 scores.setdefault(f"learned_{name}", []).append({k: float(values[k]) for k in metrics})
-        for name in pilot.CONTROLLERS:
+        for name in missions.CONTROLLERS:
             for launch in drawn:
-                values = pilot.score(task, cfg, launch, pilot.fly(task, name, cfg, wind, launch))
+                values = missions.score(task, cfg, launch, missions.fly(task, name, cfg, wind, launch))
                 scores.setdefault(name, []).append({k: float(values[k]) for k in metrics})
         print(path.name, {k: round(float(np.mean([r[headline] for r in v[-len(drawn):]])), 4) for k, v in scores.items()}, flush=True)
     summary = {"task": task, "source": manifest["source"], "seed": manifest["seed"], "headline": headline,

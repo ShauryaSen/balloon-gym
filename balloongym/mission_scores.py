@@ -1,7 +1,7 @@
-"""Scores for two fleet missions besides station keeping: area coverage and targeted observation (v2/MISSIONS.md).
+"""Scores for two fleet missions, area coverage and targeted observation.
 
 Both score a flight that has already been flown, from the balloons' positions alone: `lat` and `lon` are
-(samples, balloons) arrays. Neither score rewards distance to anything, so neither is a point-to-point task.
+(samples, balloons) arrays. A point is in a footprint when it lies strictly within its radius.
 
 area coverage         the share of a region under the fleet's footprints, averaged over time. A cell under two
                       balloons at once counts once.
@@ -48,8 +48,8 @@ def closeness(lat, lon, point_lat, point_lon) -> np.ndarray:
 
 
 def within(lat, lon, point_lat, point_lon, radius_km: float) -> np.ndarray:
-    """Whether each point is within radius_km of each position: shape lat.shape + (points,)"""
-    return closeness(lat, lon, point_lat, point_lon) >= np.cos(radius_km / EARTH_RADIUS_KM)
+    """Whether each point is strictly within radius_km of each position: shape lat.shape + (points,)"""
+    return closeness(lat, lon, point_lat, point_lon) > np.cos(radius_km / EARTH_RADIUS_KM)
 
 
 def area_score(lat: np.ndarray, lon: np.ndarray, cell_lat, cell_lon, footprint_km: float, chunk: int = 64) -> dict[str, float]:

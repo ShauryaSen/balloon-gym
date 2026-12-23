@@ -32,5 +32,5 @@ for name, mine in [("station_keeping", toward_station), ("area_coverage", spread
         s = bg.summary(res["score"])
         print(f"{name:21s} {getattr(controller, '__name__', controller):15s} {s['mean']:.3f} [{s['low']:.3f}, {s['high']:.3f}]")
 
-# The paper's test, 384 launches of 2022, once the records are built (balloongym.splits):
-#   bg.evaluate_split(task, mine, "test2022", records="records/era5_test_coarse")
+# The paper's test, 384 launches of 2022 (downloads the 12 test records automatically on first use):
+#   bg.evaluate_split(task, mine, "test2022")

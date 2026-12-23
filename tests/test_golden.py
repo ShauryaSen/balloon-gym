@@ -1,4 +1,4 @@
-"""The golden numbers (tests/golden.py) still come out: scores and training losses the refactor must not move."""
+"""The golden numbers (tests/golden.py) still come out: scores and training losses at fixed seeds."""
 
 import json
 from pathlib import Path
@@ -19,7 +19,7 @@ def test_golden_numbers_unchanged(part):
         np.testing.assert_allclose(got[key], want, rtol=1e-4, atol=1e-7, err_msg=f"{part}.{key}")
 
 
-def test_fixing_the_forecast_scale_changed_nothing_else():
+def test_the_assumed_error_size_can_be_the_winds_own():
     got = golden.measured_sigma()
     for key, want in EXPECTED["before_fixed_sigma"].items():
         np.testing.assert_allclose(got[key], want, rtol=1e-6, atol=1e-9, err_msg=key)

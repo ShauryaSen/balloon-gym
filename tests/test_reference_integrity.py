@@ -2,8 +2,8 @@
 controller-only settings do not, a split record that contradicts its window or a privileged controller cannot pass
 as the reference, and a custom run replays from its provenance to the same scores.
 
-No published split records or hashes exist yet, so the split is stood in for by synthetic records in the test
-records' form, and the 384-launch test split by a two-window, two-launch-per-window copy under the same name."""
+Synthetic records in the test records' form stand in for the split's, with the published hashes set aside, and a
+two-window, two-launch-per-window copy under the same name for the 384-launch test split."""
 
 import dataclasses
 import datetime as dt
@@ -30,6 +30,7 @@ CHANGED = {
         "launch": ((0.0, 10.0, 15.0),), "starts": "zero", "day_of_year": 30.0, "launch_hours": 12.0,
         ("launch_utc", "record_utc"): ("2022-01-17T00:00:00", "2022-01-16T00:00:00"), "lat_band": (-5.0, 5.0),
         "weather": "cbottle", "sigma_ms": 1.0, "sharing": "own", "kernel": "fitted.json", "step_minutes": 6.0,
+        "forecast": "truth", ("physics", "physics_features"): ("ble", False),
     },
     "fleet": {
         "episode_hours": 24.0, "region_radius_km": 400.0, "cell_km": 50.0, "area_footprint_km": 50.0, "n_sites": 4,
@@ -40,7 +41,7 @@ CHANGED = {
         ("formation", "launch"): ("explicit", tuple((0.0, 20.0 + i, 15.0) for i in range(4))), "lat_min": -5.0, "lat_max": 5.0,
         "day_of_year": 30.0, "launch_hours": 12.0, ("launch_utc", "record_utc"): ("2022-01-17T00:00:00", "2022-01-16T00:00:00"),
         "weather": "cbottle", "sigma_ms": 1.0, "features": "drift", "sharing": "own", "latency_hours": 1.0,
-        "measure_minutes": 30.0, "forecast": "truth", "decide_minutes": 30.0, "memory": 96, "action": "target",
+        "measure_minutes": 30.0, "window_hours": 6.0, ("physics", "physics_features"): ("ble", False), "forecast": "truth", "decide_minutes": 30.0, "memory": 96, "action": "target",
     },
 }
 RECIPE_CHANGED = {"planning": "own", "lookahead_hours": 6.0, "plan_step_minutes": 15.0, "n_altitudes": 4,
@@ -113,14 +114,15 @@ def test_task_settings_outside_the_configuration_cannot_pass_as_reference(tmp_pa
 
 @pytest.fixture
 def mini(monkeypatch):
-    """test2022 cut to two windows of two launches, so a run of the whole split is quick"""
+    """test2022 cut to two windows of two launches, so a run of the whole split is quick, on records of any contents"""
+    monkeypatch.setattr(splits, "RECORD_SHA256", {})
     monkeypatch.setitem(splits.SPLITS, "test2022", MINI)
     return MINI
 
 
 def _write(folder, wind, window, **extra):
-    extra = {"start_time": window.start.isoformat(), **extra}
-    bg.save(str(folder / window.file), wind, **extra)
+    extra = {"start_time": window.start.isoformat(), "source": "ERA5 HEALPix NEST nside64", **extra}
+    bg.save(str(folder / window.file), wind, **{k: v for k, v in extra.items() if v is not None})
 
 
 def _records(folder, **extra):
@@ -134,7 +136,7 @@ def _records(folder, **extra):
 
 @pytest.mark.parametrize("mission", BENCHMARK)
 def test_whole_split_on_its_records_is_reference(mission, mini, tmp_path):
-    folder = _records(tmp_path / "r", source="ERA5 HEALPix NEST nside64")
+    folder = _records(tmp_path / "r")
     out = bg.evaluate_config(reference(mission), "drift", records=folder)
     prov = out["provenance"]
     assert prov["label"] == "reference" and not prov["notes"], prov["notes"]
@@ -143,7 +145,7 @@ def test_whole_split_on_its_records_is_reference(mission, mini, tmp_path):
     assert prov["seeds"] == MINI.seeds
 
 
-@pytest.mark.parametrize("problem", ["start_time", "source", "forecast"])
+@pytest.mark.parametrize("problem", ["start_time", "source", "forecast", "no start_time", "no source"])
 def test_a_record_that_contradicts_its_window_is_custom(problem, mini, tmp_path):
     folder = _records(tmp_path / "r")
     window = MINI.windows[1]
@@ -152,6 +154,8 @@ def test_a_record_that_contradicts_its_window_is_custom(problem, mini, tmp_path)
         _write(folder, wind, window, start_time="2021-02-16T00:00:00")
     elif problem == "source":
         _write(folder, wind, window, source="cBottle-3d sample")
+    elif problem.startswith("no "):
+        _write(folder, wind, window, **{problem[3:]: None})
     else:
         _write(folder, with_forecast(wind, "truth"), window)  # perfect information smuggled into the record
     out = bg.evaluate_config(reference("station_keeping"), "drift", records=folder)
@@ -161,6 +165,22 @@ def test_a_record_that_contradicts_its_window_is_custom(problem, mini, tmp_path)
     assert prov["records"][0]["mismatch"] == [] and prov["records"][1]["mismatch"]
     clean = bg.evaluate_config(reference("station_keeping"), "drift", records=_records(tmp_path / "clean"))
     np.testing.assert_array_equal(out["results"]["score"][:2], clean["results"]["score"][:2])  # scores untouched
+
+
+def test_a_record_with_other_contents_than_the_published_is_custom(mini, tmp_path, monkeypatch):
+    folder = _records(tmp_path / "r")
+    published = {w.file: provenance.sha256_file(folder / w.file) for w in MINI.windows}
+    monkeypatch.setattr(splits, "RECORD_SHA256", published)
+    run = lambda: bg.evaluate_config(reference("station_keeping"), "drift", records=folder)["provenance"]
+    assert run()["label"] == "reference"
+    published[MINI.windows[1].file] = "0" * 64
+    prov = run()
+    assert prov["label"] == "custom" and any("published" in n and MINI.windows[1].file in n for n in prov["notes"])
+
+
+def test_every_split_record_has_a_published_hash():
+    files = {w.file for split in splits.SPLITS.values() for w in split.windows}
+    assert files == set(splits.RECORD_SHA256) and len(set(splits.RECORD_SHA256.values())) == 24
 
 
 def test_privileged_controller_is_custom(mini, tmp_path):

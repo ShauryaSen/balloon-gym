@@ -60,7 +60,7 @@ def test_cbottle_video_files_fly_as_a_pool(tmp_path):
     for k in range(3):
         _video(tmp_path / f"{k}.nc", frames=40)
     source = cbottle.pool(str(tmp_path / "*.nc"), every_deg=10.0, lat=(-60, 60))
-    env = gym.make("BalloonGym/StationKeeping-v0", wind=source, wind_every=1, task_kwargs={"n_moves": 5})
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=source, wind_every=1, n_moves=5)
     for i in range(3):
         env.reset(seed=i)
         env.step(env.action_space.sample())

@@ -1,52 +1,48 @@
-"""The Gymnasium interface.
+"""Station keeping as a Gymnasium environment.
 
     import gymnasium as gym
     import balloongym  # registers the environments
 
-    env = gym.make("BalloonGym/Reach-v0")
+    env = gym.make("BalloonGym/StationKeeping-v0")
     obs, info = env.reset(seed=0)
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+    obs, info = env.reset(options={"launch": 7})      # launch seed 7, as balloongym.evaluate flies it
+
+    action       0 up, 1 stay, 2 down, every 3 min; one per balloon for a fleet
+    observation  the entries balloongym.station_features names (112 for the default wind); a fleet has one row per balloon
+    reward       1 within 50 km of the station, decaying outside, or your own `reward`
+    info         score         the fraction of the steps so far that ended within 50 km; at the end of the episode, the
+                               score balloongym.evaluate gives the launch
+                 lat, lon, altitude_km   each balloon's position
+                 hours         the time, in hours into the wind record
+                 station       (lat, lon), from reset() only
+    end          truncated after 48 h; terminated if the powered balloon fails. Its score then counts the failed balloon
+                 drifting on to the end of the 48 h
 
 Keyword arguments to gym.make:
 
-    wind         "synthetic" (default, no download); "gp", "gp_ble" or "simplex" (a random wind, the simplest
-                 baseline: balloongym.wind.random_field, seeded by wind_seed); a split, "train", "test" or "season" (the task's record for that
-                 month, balloongym.records) or "sweep" (the sweeps' July 2021 records, every launch at hour 0); a
-                 path to an ERA5 .npz record; a balloongym.wind.Wind; a list of splits or paths (a pool, flown in
-                 turn); or a balloongym.sources.WindSource, e.g. a Generator around a generative model
-    wind_every   with a pool or a generator: episodes flown in one wind before moving to the next (default 64)
-    kernel       the belief's kernel: "default" (fitted to ERA5) or "fit" (fitted to this wind's own day-old
-                 error, balloongym.kernels; on the fleet tasks this sets the error's size too unless sigma_ms is given)
-    wind_seed    which synthetic field
-    n_balloons   a fleet with one reward; on station keeping the station is held while any balloon is within 50 km
-    physics      the balloon: "kinematic" (default: climbs as asked, up to a cap) or "ble" (BLE's superpressure balloon:
-                 vent to rise, pump to sink, solar battery, safety layers; balloongym.physics). With "ble" the
-                 observation gains battery charge, superpressure and day, and a failed balloon ends a station episode
-    day_of_year  with physics="ble": the day of the year at the wind's hour 0, for the sun (default: a split's own,
-                 else 181, the end of June)
-    sharing      a fleet's belief: "shared" (default, the cooperative belief: every balloon's readings correct every
-                 balloon's belief) or "own" (each balloon's readings correct its own belief only)
-    step_minutes the time between actions (default: 3 for station keeping, 180 for the others; 60 works for all)
-    sigma_ms     the forecast error's size on the fleet tasks, m/s per component (default 3.2: a day-old forecast)
-    learns       whether the belief takes the balloons' readings (default True)
-    view         what of the field a fleet task's observation shows: "column", "patch" or "ahead"
-    action       fleet tasks: "continuous" (default; a climb in [-1, 1] of the cap per move) or "discrete"
-                 (0 up, 1 stay, 2 down, as station keeping)
-    launches     how many training launches reset() draws from (default 256)
-    test         reset() draws from the 32 July test launches instead (the earlier pipeline's); reset(options={"launch": s})
-                 flies any one launch, e.g. the benchmark's test launches (balloongym.splits)
-    starts       "spread" (default: each launch at its own time in the record) or "zero" (all at hour 0, as the sweeps)
-    task_kwargs  overrides of the task's settings, e.g. {"distance_km": 1000, "n_moves": 30}
+    wind         "synthetic" (default, no download); "gp", "gp_ble" or "simplex", a random wind (balloongym.wind.random_field);
+                 a path to a record (.npz); a balloongym.wind.Wind; a month or split of balloongym.records; a list of
+                 records, flown in turn; or a balloongym.sources.WindSource, e.g. a Generator around a generative model
+    wind_seed    which synthetic or random wind
+    wind_every   with a list or a generator: episodes flown in one wind before moving to the next (64)
+    kernel       the covariance of the forecast correction: "default" (fitted to ERA5) or "fit" (fitted to this wind,
+                 with the assumed error size unless sigma_ms is given)
+    launches     how many training launches reset() draws from (256)
+    seeds        the launch seeds reset() draws from, in place of the training launches
+    reward       a JAX function of a dict, in place of the default reward (balloongym.env lists what it holds)
+    config       a balloongym.Config, or the path of a saved one; default the reference configuration
+    any setting  of balloongym.tasks.make_task, e.g. n_balloons=4, physics="powered", station=(2.0, 120.0)
 
-One balloon gets a flat observation; a fleet gets (n_balloons, obs_size), one row per balloon.
-info: "score" (the task's score so far) and, on the fleet tasks, "cost_km" (the summed objective so far).
-
-Each step is one compiled JAX call. For thousands of episodes at once, use balloongym.env directly.
+Each step is one compiled JAX call. To step many environments at once use gym.make_vec (balloongym.vector_env) or
+the pure functions in balloongym.env.
 """
 
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
@@ -55,26 +51,46 @@ import jax.numpy as jnp
 import numpy as np
 from gymnasium import spaces
 
-from balloongym import kernels, records
+from balloongym import kernels, records, splits
 from balloongym import wind as winds
-from balloongym.env import TEST_SEEDS, TRAIN_SEED_OFFSET, StationEnv, StationFleetEnv, make_env, missions_for
+from balloongym.config import Config
+from balloongym.env import TRAIN_SEED_OFFSET, StationEnv, StationFleetEnv, StationState, make_env, missions_for
 from balloongym.sim import rl
 from balloongym.sim.cells import keys
 from balloongym.sources import Fixed, Pool, WindSource
 from balloongym.tasks import make_task
 
-OBS_BOUND = 50.0  # every feature is scaled to about [-1, 1]; offsets per 1,000 km can reach a few, never this
+OBS_BOUND = 50.0  # observations are clipped here; every entry is scaled to about [-1, 1]
+LEVELS = 18  # the synthetic and random winds' altitude levels, as the ERA5 records have
 
 
 @functools.lru_cache(maxsize=4)
 def _cached_wind(wind: str, seed: int, family: str) -> tuple[winds.Wind, str]:
-    """(the wind, the starts it is flown with) for "synthetic", a split or a path"""
+    """(the wind, how launches start in it) for "synthetic", a random wind, a split, a month or a path"""
     if wind == "synthetic":
-        return winds.synthetic(seed), "spread"
+        return winds.synthetic(seed, levels=LEVELS), "spread"
     if wind in winds.RANDOM:
-        return winds.random_field(wind, seed), "spread"
+        return winds.random_field(wind, seed, levels=LEVELS), "spread"
+    if wind in splits.SPLITS:
+        raise ValueError(f"{wind} is a benchmark split: score a controller on it with balloongym.evaluate_split")
     loaded, _, starts = records.open_wind("station_keeping" if family == "station" else "reach", wind)
     return loaded, starts
+
+
+def wind_source(wind, seed: int = 0, task: str = "station_keeping") -> WindSource:
+    """The source gym.make's `wind` names: `seed` chooses the synthetic or random wind, `task` which monthly records"""
+    if isinstance(wind, WindSource):
+        return wind
+    if isinstance(wind, winds.Wind):
+        return Fixed(wind)
+    if isinstance(wind, (list, tuple)):
+        return Pool([str(records.need(task, w)[0]) if isinstance(w, str) and records.months(w) else w for w in wind])
+    if not isinstance(wind, (str, Path)):
+        raise TypeError(f"wind is a name, a path, a Wind, a list of them or a WindSource, not {type(wind).__name__}")
+    wind = str(wind)
+    if len(records.months(wind) or ()) > 1:
+        return Pool([str(p) for p in records.need(task, wind)])
+    return Fixed(_cached_wind(wind, seed, records.family(task))[0], label=wind)
 
 
 @functools.lru_cache(maxsize=16)
@@ -82,67 +98,63 @@ def _cached_missions(task, wind_name: str, wind_seed: int, seeds: tuple[int, ...
     return missions_for(task, _cached_wind(wind_name, wind_seed, records.family(task.name))[0], seeds)
 
 
+def check_action(action, shape: tuple[int, ...], discrete: bool) -> np.ndarray:
+    """`action` as an array of `shape`; ValueError if it is not a valid one"""
+    a = np.asarray(action)
+    if a.size != np.prod(shape, dtype=int):
+        raise ValueError(f"an action has shape {shape}, not {a.shape}")
+    if discrete and not np.isin(a, (0, 1, 2)).all():
+        raise ValueError(f"an action is 0 (up), 1 (stay) or 2 (down), not {action}")
+    if not discrete and not np.isfinite(a).all():
+        raise ValueError(f"an action is finite, not {action}")
+    return a.reshape(shape)
+
+
+def positions(state) -> dict[str, np.ndarray]:
+    """Where the balloons of an environment's state are, and the time in hours into the record"""
+    b = state.env.balloon if isinstance(state, StationState) else state.balloons
+    return {"lat": np.asarray(b.lat), "lon": np.asarray(b.lon), "altitude_km": np.asarray(b.altitude_km), "hours": np.asarray(b.hours)}
+
+
 class BalloonGymEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 8}
 
-    def __init__(
-        self,
-        task: str = "reach",
-        wind: str | winds.Wind | WindSource | list | tuple = "synthetic",
-        wind_seed: int = 0,
-        n_balloons: int = 1,
-        sigma_ms: float | None = None,
-        learns: bool = True,
-        view: str = "column",
-        action: str = "continuous",
-        launches: int = 256,
-        test: bool = False,
-        starts: str | None = None,
-        step_minutes: float | None = None,
-        kernel: str = "default",
-        sharing: str = "shared",
-        physics: str = "kinematic",
-        day_of_year: float | None = None,
-        wind_every: int = 64,
-        task_kwargs: dict[str, Any] | None = None,
-        render_mode: str | None = None,
-    ):
-        default_starts, named = "spread", isinstance(wind, str)
-        span = records.months(wind) if named else None
-        if span and len(span) > 1:  # a range or list of months: a pool of their records, flown in turn
-            self.source, named = Pool([str(p) for p in records.need(task, wind)]), False
-        elif named:
-            self.source = Fixed(*_cached_wind(wind, wind_seed, records.family(task))[:1], label=wind)
-            default_starts = _cached_wind(wind, wind_seed, records.family(task))[1]
-        elif isinstance(wind, winds.Wind):
-            self.source = Fixed(wind)
-        elif isinstance(wind, WindSource):
-            self.source = wind
-        elif isinstance(wind, (list, tuple)):
-            self.source = Pool([str(records.need(task, w)[0]) if records.months(w) else w for w in wind])
-        else:
-            raise TypeError(f"wind is a name, a path, a Wind, a list of them or a WindSource, not {type(wind).__name__}")
+    def __init__(self, task: str = "station_keeping", wind: str | Path | winds.Wind | WindSource | list | tuple = "synthetic",
+                 wind_seed: int = 0, wind_every: int = 64, kernel: str = "default", launches: int = 256, seeds=None,
+                 reward: Callable[[dict[str, Any]], Any] | None = None, config: Config | str | Path | None = None,
+                 action: str | None = None, render_mode: str | None = None, **settings: Any):
+        self.source = wind_source(wind, wind_seed, task)
+        named = isinstance(wind, (str, Path)) and not self.source.rotates
+        implied = {}  # the settings a named wind implies, unless given
+        if named:
+            implied["starts"] = _cached_wind(str(wind), wind_seed, records.family(task))[1]
+        if isinstance(wind, str) and records.months(wind):
+            implied["day_of_year"] = records.day_of_year(wind)
         if wind_every < 1:
             raise ValueError("wind_every is at least 1")
         self.wind, self.wind_every, self._episodes = self.source.first(), wind_every, 0
-        self.task = make_task(task, n_balloons=n_balloons, sigma_ms=sigma_ms, starts=starts or default_starts,
-                              step_minutes=step_minutes, sharing=sharing,
-                              physics=physics,
-                              day_of_year=day_of_year or (records.day_of_year(wind) if isinstance(wind, str) else None) or 181.0,
-                              **(task_kwargs or {}))
-        self.task = kernels.fit_task(self.task, self.wind, kernel, keep_sigma=sigma_ms is not None)
-        self.seeds = TEST_SEEDS if test else tuple(range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + launches))
-        if named:
-            self.missions = _cached_missions(self.task, wind, wind_seed, self.seeds)
+
+        if config is None:
+            self.task = make_task(task, **{**implied, **settings})
         else:
-            self.missions = missions_for(self.task, self.wind, self.seeds)
-        self.core = make_env(self.task, self.wind, learns, view)
+            config = config if isinstance(config, Config) else Config.load(config)
+            if config.mission != task:
+                raise ValueError(f"the configuration is {config.mission}'s, not {task}'s")
+            self.task = config.replace(**settings).build()
+        self.task = kernels.fit_task(self.task, self.wind, kernel, keep_sigma="sigma_ms" in settings)
+        self.seeds = tuple(int(s) for s in seeds) if seeds is not None else tuple(range(TRAIN_SEED_OFFSET, TRAIN_SEED_OFFSET + launches))
+        if not self.seeds:
+            raise ValueError("at least one launch seed")
+        self.missions = _cached_missions(self.task, str(wind), wind_seed, self.seeds) if named else missions_for(self.task, self.wind, self.seeds)
+        self.core = make_env(self.task, self.wind, reward=reward)
         self.station = isinstance(self.core, (StationEnv, StationFleetEnv))
         self.render_mode = render_mode
-        if action not in ("continuous", "discrete"):
-            raise ValueError("action is 'continuous' or 'discrete'")
-        self.discrete = self.station or action == "discrete"
 
+        if action not in (None, "discrete", "continuous"):
+            raise ValueError("action is 'discrete' or 'continuous'")
+        if self.station and action == "continuous":
+            raise ValueError("station keeping's actions are discrete: 0 up, 1 stay, 2 down")
+        self.discrete = self.station or action == "discrete"
         n = self.task.n_balloons
         size = self.core.obs_size(self.wind.truth.altitude_km.shape[0])
         self.observation_space = spaces.Box(-OBS_BOUND, OBS_BOUND, (size,) if n == 1 else (n, size), np.float32)
@@ -151,7 +163,8 @@ class BalloonGymEnv(gym.Env):
         else:
             self.action_space = spaces.Box(-1.0, 1.0, (n,), np.float32)
         self._state = None
-        self._path: list[np.ndarray] = []
+        self._score = 0.0
+        self._path: list[dict[str, np.ndarray]] = []
 
     # --- the loop ---------------------------------------------------------------------------------------------------
 
@@ -161,6 +174,12 @@ class BalloonGymEnv(gym.Env):
 
     def _arg(self):
         return self.wind if self.station else self.wind.truth
+
+    def _info(self) -> dict[str, Any]:
+        """The score and positions now, the position kept for render()"""
+        where = positions(self._state)
+        self._path.append(where)
+        return {"score": self._score, **({k: float(v.reshape(())) for k, v in where.items()} if self.task.n_balloons == 1 else where)}
 
     def advance_wind(self) -> None:
         """Move to the source's next wind and draw the launches in it (a fixed source keeps its wind)"""
@@ -173,45 +192,46 @@ class BalloonGymEnv(gym.Env):
             self.advance_wind()
         self._episodes += 1
 
+    def start_launch(self, launch: int):
+        """(observation, state) at the start of launch seed `launch`"""
+        one = missions_for(self.task, self.wind, [launch])
+        if self.station:
+            return self.core.reset(self.wind, one, jax.random.key(0))
+        return self.core.reset_to(self.wind.truth, jax.tree.map(lambda a: a[0], one), rl.noise_from_key(self.task.belief, keys(launch)[1]))
+
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
-        """(obs, info). options={"launch": s} flies launch seed s, as balloongym.evaluate flies it (a test launch: s in
-        balloongym.splits); otherwise a launch drawn from the training launches"""
+        """(obs, info). options={"launch": s} flies launch seed s, as balloongym.evaluate flies it; otherwise a launch is
+        drawn from the environment's seeds"""
         super().reset(seed=seed)
         self._count_episode()
         key = jax.random.key(int(self.np_random.integers(2**31 - 1)))
         if options and "launch" in options:
-            launch = int(options["launch"])
-            one = missions_for(self.task, self.wind, [launch])
-            if self.station:
-                obs, self._state = self.core.reset(self._arg(), one, key)
-            else:
-                noise = rl.noise_from_key(self.task.belief, keys(launch)[1])
-                obs, self._state = self.core.reset_to(self.wind.truth, jax.tree.map(lambda a: a[0], one), noise)
+            obs, self._state = self.start_launch(int(options["launch"]))
         else:
             obs, self._state = self.core.reset(self._arg(), self.missions, key)
-        self._path = [self._position()]
-        return self._obs(obs), {"score": 0.0}
-
-    def _to_core(self, action) -> jax.Array:
-        a = jnp.asarray(np.asarray(action))
+        self._score, self._path = 0.0, []
+        info = self._info()
         if self.station:
-            return a.astype(jnp.int32).reshape(()) if self.task.n_balloons == 1 else a.astype(jnp.int32).reshape(-1)
-        if self.discrete:  # 0 up, 1 stay, 2 down -> +1, 0, -1 of the cap
-            return 1.0 - a.astype(jnp.float32)
-        return a.astype(jnp.float32)
+            info["station"] = np.array([x[0] for x in self._points()])
+        return self._obs(obs), info
 
     def step(self, action):
         if self._state is None:
             raise RuntimeError("call reset() before step()")
-        obs, self._state, reward, terminated, truncated, info = self.core.step(self._arg(), self._state, self._to_core(action))
-        self._path.append(self._position())
-        return self._obs(obs), float(reward), bool(terminated), bool(truncated), {k: float(v) for k, v in info.items()}
+        a = jnp.asarray(check_action(action, () if self.station and self.task.n_balloons == 1 else (self.task.n_balloons,), self.discrete))
+        obs, self._state, reward, terminated, truncated, info = self.core.step(self._arg(), self._state, self.to_core(a))
+        if self.station and terminated:
+            info["score"] = self.core.final_score(self.wind, self._state)
+        self._score = float(info.pop("score"))
+        return self._obs(obs), float(reward), bool(terminated), bool(truncated), {**self._info(), **{k: float(v) for k, v in info.items()}}
+
+    def to_core(self, action: jax.Array) -> jax.Array:
+        """A Gymnasium action as the pure environment takes it"""
+        if self.station:
+            return action.astype(jnp.int32)
+        return 1.0 - action.astype(jnp.float32) if self.discrete else action.astype(jnp.float32)  # 0 up, 1 stay, 2 down
 
     # --- pictures ---------------------------------------------------------------------------------------------------
-
-    def _position(self) -> np.ndarray:
-        b = self._state.env.balloon if isinstance(self.core, StationEnv) else self._state.balloons
-        return np.stack([np.atleast_1d(np.asarray(x)) for x in (b.lat, b.lon, b.altitude_km)])  # (3, N)
 
     def _points(self) -> tuple[np.ndarray, np.ndarray]:
         if self.station:
@@ -223,13 +243,10 @@ class BalloonGymEnv(gym.Env):
         return np.asarray(m.targets_lat), np.asarray(m.targets_lon)
 
     def render(self):
+        """The balloons' paths so far on a map and their altitudes, as an (H, W, 3) image"""
         if self.render_mode != "rgb_array" or self._state is None:
             return None
         from balloongym.render import draw
 
-        lat, lon = self._points()
-        if isinstance(self.core, StationEnv):
-            score = float(self._state.inside / max(int(self._state.env.move), 1))
-        else:
-            score = float(self.core.score(self._state))
-        return draw(self.task, self.wind.truth, np.stack(self._path), lat, lon, score)
+        path = np.stack([np.stack([np.atleast_1d(p[k]) for k in ("lat", "lon", "altitude_km")]) for p in self._path])
+        return draw(self.task, self.wind.truth, path, *self._points(), self._score)

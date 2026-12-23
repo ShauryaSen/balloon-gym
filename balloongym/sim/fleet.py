@@ -1,21 +1,16 @@
-"""Several balloons at once, and the objectives beyond reaching one goal (decisions 47 and 48)
+"""Several balloons at once: the objectives, the joint planner, the reference controllers and the flight
 
-A fleet is N balloons flown together in one true wind. They share one belief: every balloon's reading goes
-into it every move, so what one balloon learns about the wind every other balloon plans with. They are
-planned jointly: the plan is N rows of H climbs, one row per balloon, refined together against one cost, so
-an objective that couples the balloons (the station is held if any of them is over it; a target is visited
-if any of them reaches it) is planned for as one thing rather than N separate things.
+A fleet is N balloons flown together in one true wind. They share one wind estimate: every balloon's reading goes into
+it every move. They are planned jointly: the plan is N rows of H climbs, one row per balloon, refined together against
+one cost, so an objective that couples the balloons (the station is held if any of them is over it; a target is
+visited if any of them reaches it) is planned for as one thing. N = 1 is a single balloon.
 
-N = 1 is a fleet of one, and is how the two new single-balloon objectives are flown. For the two old ones it
-reproduces balloon_sim.planner, controllers and episode exactly (tests/test_fleet.py checks it), which is
-what lets a fleet row be read beside a single-balloon row of the same seed. Those modules are not changed.
-
-The four objectives, each written as a cost so lower is better and hindsight is the floor:
+The four objectives, each written as a cost so lower is better:
 
     reach     every balloon to the one goal: each balloon's distance to it summed until that balloon
-              arrives (the arrival rule, per balloon), averaged over the balloons. N = 1 is the old task.
+              arrives (the arrival rule, per balloon), averaged over the balloons.
     escape    every balloon as far from its own start as it can: minus each balloon's distance from its
-              start summed over every move, averaged over the balloons. N = 1 is decision 45.
+              start summed over every move, averaged over the balloons.
     station   hold a point: at every move the distance the nearest balloon is outside a circle of
               task.arrival_km round the station, summed over the moves. Zero while any balloon is inside.
               The station is the drawn start; balloon 0 launches on it.
@@ -25,14 +20,13 @@ The four objectives, each written as a cost so lower is better and hindsight is 
               is over for a target once it is visited, and over for the fleet once all of them are.
 
 Where the balloons start: balloon 0 on the drawn start, the rest evenly round a ring of task.spread_km about
-it. The drawn start and goal are draw_task's, from the same seed key, so a fleet cell and a single-balloon
-cell of the same seed fly the same weather toward the same goal.
+it. The drawn start and goal are draw_task's, from the same key, so a fleet and a single balloon of one seed fly the
+same weather toward the same goal.
 
 Where the targets are: a chain from the start. Target 1 is task.distance_km / K downwind of the start, along
 the flow there at the episode's start (averaged over the levels, the same rule draw_task uses for the goal);
 target 2 the same distance downwind of target 1, along the flow at target 1; and so on. Total distance along
-the chain is the base task's goal distance, so the multi-target task is the base task broken into stops that
-bend with the flow.
+the chain is task.distance_km.
 """
 
 import dataclasses
@@ -58,7 +52,7 @@ class Mission(NamedTuple):
 
     starts: State  # each field (N,)
     targets_lat: jax.Array  # (K,): the goal for reach, the station for station, the stops for targets
-    targets_lon: jax.Array  # escape has no point; it carries the drawn goal so the row still records it
+    targets_lon: jax.Array  # escape has no point; it carries the drawn goal
 
 
 # --- the mission ------------------------------------------------------------------------------------------------
@@ -93,10 +87,7 @@ def _chain(truth: WindField, config: TaskConfig, lat: jax.Array, lon: jax.Array)
 
 
 def draw_mission(config: TaskConfig, key: jax.Array, truth: WindField) -> tuple[Mission, Task]:
-    """The fleet's starts and the objective's points, built on draw_task's start and goal for the same key.
-
-    Returns the Task too, so the row records the same start and goal columns a single-balloon row does.
-    """
+    """The fleet's starts and the objective's points, built on draw_task's start and goal for the same key, and that Task"""
     task = draw_task(config, key, truth)
     n = config.n_agents
     lat, lon = _ring(task.start.lat, task.start.lon, n, config.spread_km)
@@ -105,7 +96,7 @@ def draw_mission(config: TaskConfig, key: jax.Array, truth: WindField) -> tuple[
         points = (task.start.lat[None], task.start.lon[None])
     elif config.objective == "targets":
         points = _chain(truth, config, task.start.lat, task.start.lon)
-    else:  # reach: the goal; escape: nothing reads it, but the row carries it
+    else:  # reach: the goal; escape: nothing reads it
         points = (task.goal_lat[None], task.goal_lon[None])
     return Mission(starts, *points), task
 
@@ -124,7 +115,7 @@ def fleet_cost(
 ) -> jax.Array:
     """The objective of a run of moves. lat and lon are (N, T), each balloon's position after each move.
 
-    `remaining` cuts the moves past the end of the episode, as in planner.expected_cost. `visited` (K,) marks
+    `remaining` cuts the moves past the end of the episode. `visited` (K,) marks
     targets already visited before this run of moves began, which then cost nothing; only the targets
     objective reads it, and the final score passes none.
     """
@@ -173,7 +164,8 @@ def expected_cost(
     radius_km: float,
     visited: jax.Array,
 ) -> jax.Array:
-    """The fleet's plan a (N, H) scored in each wind of the batch, averaged: planner.expected_cost for N"""
+    """The fleet's plan a (N, H) scored in each wind of the batch, averaged. Only moves the episode is still
+    running for count"""
 
     def in_one_wind(w: WindField) -> jax.Array:
         flown = _fly_plan(balloon, w, state, balloon.climb_cap_km * a)
@@ -196,12 +188,11 @@ def plan(
     radius_km: float,
     visited: jax.Array,
 ) -> jax.Array:
-    """The (N, H) climbs in km with the lowest cost averaged over the winds: planner.plan, for a fleet.
+    """The (N, H) climbs in km with the lowest cost averaged over the winds.
 
     The pool is each balloon's own pool of M random plans, previous plan and coast, taken row by row: pool
     plan j is every balloon's j-th. The best few are refined jointly, all N * H climbs at once, so a coupled
-    objective moves the balloons together. With N = 1 the balloon's pool is drawn from the key itself, as
-    planner.plan draws it, so a fleet of one is the single-balloon planner.
+    objective moves the balloons together.
     """
     if planner.cost != "summed":
         raise ValueError("the fleet scores the summed objective only")
@@ -238,7 +229,8 @@ def fixed_plan(
     n_winds: int,
     radius_km: float,
 ) -> Controller:
-    """Plans every balloon's whole episode once, on n_winds draws from the belief, before any reading. The floor"""
+    """Plans every balloon's whole episode once, on n_winds draws from the belief (its mean when
+    n_winds is 0), before any reading"""
     n, k = _n_k(mission)
     whole_episode = dataclasses.replace(planner, horizon=n_moves)
 
@@ -270,9 +262,10 @@ def mpc(
     radius_km: float,
     learns: bool = True,
 ) -> Controller:
-    """controllers.mpc for a fleet: every move each balloon reads the wind where it is and the readings all go
-    into one shared belief; the fleet replans jointly from where every balloon really is; each balloon flies
-    the first climb of its row. With `learns` false the readings are taken and set aside, as in mpc_blind."""
+    """Model predictive control. Every move each balloon reads the wind where it is and the readings all go into one
+    shared belief; the fleet replans jointly, on n_winds draws from the belief (its mean when n_winds is 0), from
+    where every balloon is; each balloon flies the first climb of its row. With `learns` false the readings are
+    set aside, so the fleet replans on the forecast alone."""
     n, k = _n_k(mission)
 
     def begin(key: jax.Array, state: State) -> FleetMemory:
@@ -299,14 +292,13 @@ def mpc(
 
 
 def coast(mission: Mission) -> Controller:
-    """Never climbs or sinks: the balloon drifts on the level it launched at. The zero-control floor the
-    fidelity score divides by (decision 53)"""
+    """Never climbs or sinks: the balloon drifts on the level it launched at"""
     n = mission.starts.lat.shape[0]
     return Controller(lambda key, state: jnp.zeros(()), lambda memory, key, state, move, reading: (jnp.zeros(n), memory))
 
 
 def hindsight(balloon: BalloonConfig, planner: PlannerConfig, truth: WindField, objective: str, mission: Mission, n_moves: int, radius_km: float) -> Controller:
-    """Knows the true wind and replans the whole fleet every move over the whole episode. The ceiling"""
+    """Knows the true wind and replans the whole fleet every move over the whole episode"""
     return mpc(balloon, dataclasses.replace(planner, horizon=n_moves), Truth(truth), objective, mission, 0, n_moves, radius_km)
 
 
@@ -345,7 +337,7 @@ def fly(
     key: jax.Array,
     radius_km: float,
 ) -> FleetFlight:
-    """episode.fly for a fleet: each move every balloon reads the true wind where it is, the controller picks
+    """Each move every balloon reads the true wind where it is, the controller picks
     every balloon's climb, and each balloon moves in the true wind, held inside the record's latitudes"""
     k_begin, k_moves = jax.random.split(key)
     move_one = jax.vmap(lambda s, c: clip(truth, step(truth, s, c, balloon.step_hours, balloon.substeps)))
@@ -401,49 +393,3 @@ def fly(
         jnp.mean(jnp.max(from_start, axis=1)),
         jnp.mean(from_start[:, -1]),
     )
-
-
-def fleet_row(flight: FleetFlight, mission: Mission, task: Task, *, controller: str, n_winds: int, seed: int,
-              seconds: float, settings: dict, extra: dict | None = None, keep_path: bool = False) -> dict:
-    """One row, with the columns results.row writes (so every reader works on it) and the fleet's own.
-
-    The goal-distance columns mean the distance to the objective's point here (the goal, the station, the
-    first target; for escape each balloon's own start), averaged over the balloons; see FleetFlight. The
-    path columns are one list per balloon when the fleet has more than one.
-    """
-    columns: dict[str, Any] = {"controller": controller, "n_winds": n_winds, "seed": seed}
-    for piece, config in settings.items():
-        for field, value in dataclasses.asdict(config).items():
-            columns[f"{piece}.{field}"] = value
-    n = int(mission.starts.lat.shape[0])
-    columns.update(
-        start_lat=float(task.start.lat),
-        start_lon=float(task.start.lon),
-        goal_lat=float(task.goal_lat),
-        goal_lon=float(task.goal_lon),
-        n_agents=n,
-        starts_lat=[float(x) for x in mission.starts.lat],
-        starts_lon=[float(x) for x in mission.starts.lon],
-        targets_lat=[float(x) for x in mission.targets_lat],
-        targets_lon=[float(x) for x in mission.targets_lon],
-        cost_km=float(flight.cost_km),
-        summed_km=float(flight.summed_km),
-        final_km=float(flight.final_km),
-        closest_km=float(flight.closest_km),
-        closest_move=int(flight.closest_move),
-        farthest_km=float(flight.farthest_km),
-        escape_final_km=float(flight.escape_final_km),
-        arrived=bool(flight.complete),
-        arrived_move=int(flight.complete_move),
-        arrived_count=int(flight.arrived_count),
-        visited_count=int(flight.visited_count),
-        covered_fraction=float(flight.covered_fraction),
-        seconds=seconds,
-    )
-    if keep_path:
-        path = lambda a: [[round(float(x), 4) for x in one] for one in a]
-        columns.update(path_lat=path(flight.visited.lat), path_lon=path(flight.visited.lon), path_altitude_km=path(flight.visited.altitude_km))
-        if n == 1:  # one balloon: the flat list a single-balloon row has, so map_rows reads it
-            columns.update({key: columns[key][0] for key in ("path_lat", "path_lon", "path_altitude_km")})
-    columns.update(extra or {})
-    return columns

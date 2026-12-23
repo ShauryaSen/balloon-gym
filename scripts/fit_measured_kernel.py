@@ -1,28 +1,25 @@
-"""Turn the measured forecast-error correlations into a kernel a belief can condition with (2026-11-18)
+"""Turn the forecast-error correlations of scripts/measure_error_covariance.py into a kernel a belief can condition with.
 
-    uv run scripts/fit_measured_kernel.py results/error-covariance-2026-11-18.json --out results/measured-kernel-2026-11-18.json
+    python scripts/fit_measured_kernel.py error-covariance.json --out measured-kernel.json
 
 A belief needs K to be a valid covariance (positive definite), which raw measured curves need not be once they
-are interpolated. So each part is put in a form that is valid by construction, as close to the measurements as
-that allows:
+are interpolated. So each part is put in a form that is valid by construction:
 
-    altitude     the measured level-by-level correlation matrix itself, mean over the weeks, with any negative
+    altitude     the measured level-by-level correlation matrix itself, mean over the records, with any negative
                  eigenvalues set to zero. Between levels it is read by straight-line weights, k(z, z') =
                  w(z)' M w(z'), which is valid for any valid M. Keeps the sign flip 2-3 km away.
     sideways     a Matern of smoothness nu with one length east and another north, fitted by least squares to
                  the measured east and north curves out to 1,500 km. nu is picked from 1/2, 3/2, 5/2.
-    time         a Matern 3/2 fitted to the measured curve out to 12 h only: past that, the persistence forecast
-                 makes errors anticorrelate by construction (docs/error-covariance-2026-11-18.md), which a
-                 real forecast's errors would not.
-    u and v      unrelated (measured +0.08)
+    time         a Matern 3/2 fitted to the measured curve out to 12 h only: past that, the errors of a persistence
+                 forecast anticorrelate by construction, which another forecast's errors would not.
+    u and v      unrelated
 
 The product of valid kernels is valid. sigma is not fitted here: the belief takes it from the record.
 
---keep-variance (for a copy's error, 2026-11-18) builds the altitude part from the measured covariance instead,
-divided by its mean variance, so a level with less error (a copy's kept level, with none) keeps less; the
-diagonal is then not 1. It also writes sigma_ms, the error's RMS per component over the weeks, which the
-belief for that copy uses. Sideways and time stay stationary, which a copy that keeps every k-th grid point or
-frame is not (its error is zero there): assumed adequate, unverified.
+--keep-variance, for the error of a degraded wind, builds the altitude part from the measured covariance instead,
+divided by its mean variance, so a level with less error keeps less; the diagonal is then not 1. It also writes
+sigma_ms, the error's RMS per component. Sideways and time stay stationary, an approximation for a wind that keeps
+only some grid points or frames.
 """
 
 import argparse
@@ -53,7 +50,7 @@ def fit_length(nu: float, x: np.ndarray, y: np.ndarray, lengths: np.ndarray) -> 
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("measured")
-    ask.add_argument("--out", default="results/measured-kernel-2026-11-18.json")
+    ask.add_argument("--out", required=True)
     ask.add_argument("--keep-variance", action="store_true")
     a = ask.parse_args()
     results = json.loads(Path(a.measured).read_text())

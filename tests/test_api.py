@@ -1,7 +1,6 @@
 """The interface: splits by name in gym.make, one time step option for every task, fleet station keeping, and the
 vector environment."""
 
-from pathlib import Path
 
 import gymnasium as gym
 import jax.numpy as jnp
@@ -9,8 +8,7 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
-import balloongym  # noqa: F401
-from balloongym import benchmark, gym_env, records
+from balloongym import benchmark, records
 from balloongym import wind as winds
 from balloongym.env import FleetEnv, StationFleetEnv, draw_mission_for, station_config
 from balloongym.sim import fleet, rl, station_env
@@ -37,11 +35,11 @@ def test_gym_make_takes_a_split_by_name(wind, tmp_path, monkeypatch):
     monkeypatch.setenv("BALLOONGYM_RECORDS", str(tmp_path))
     _save(wind, tmp_path / "era5_global_2022-07_l6_3h.npz")
     _save(wind, tmp_path / "era5_global_jul2021.npz")
-    env = gym.make("BalloonGym/Reach-v0", wind="test", task_kwargs={"distance_km": 1000.0}).unwrapped
+    env = gym.make("BalloonGym/Reach-v0", wind="test", distance_km=1000.0).unwrapped
     assert env.task.starts == "spread" and np.allclose(env.wind.truth.uv, wind.truth.uv, atol=1e-5)
-    sweep = gym.make("BalloonGym/Reach-v0", wind="sweep", task_kwargs={"distance_km": 1000.0}).unwrapped
-    assert sweep.task.starts == "zero"  # the sweeps' records fly every launch at hour 0
-    with pytest.raises(SystemExit):
+    sweep = gym.make("BalloonGym/Reach-v0", wind="sweep", distance_km=1000.0).unwrapped
+    assert sweep.task.starts == "zero"  # those records fly every launch at hour 0
+    with pytest.raises(FileNotFoundError):
         gym.make("BalloonGym/StationKeeping-v0", wind="test")  # no tropical record there
 
 
@@ -55,48 +53,12 @@ def test_any_months_by_name(wind, tmp_path, monkeypatch):
     monkeypatch.setenv("BALLOONGYM_RECORDS", str(tmp_path))
     for month in ("2020-06", "2020-07"):
         _save(wind, tmp_path / f"era5_global_{month}_l6_3h.npz")
-    one = gym.make("BalloonGym/Reach-v0", wind="2020-06", task_kwargs={"distance_km": 1000.0}).unwrapped
+    one = gym.make("BalloonGym/Reach-v0", wind="2020-06", distance_km=1000.0).unwrapped
     assert one.task.starts == "spread"
-    both = gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-07", task_kwargs={"distance_km": 1000.0}).unwrapped
+    both = gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-07", distance_km=1000.0).unwrapped
     assert both.source.rotates
-    with pytest.raises(SystemExit):
+    with pytest.raises(FileNotFoundError):
         gym.make("BalloonGym/Reach-v0", wind="2020-06:2020-08")  # August was never built
-
-
-def test_a_missing_record_comes_from_the_hub(wind, tmp_path, monkeypatch):
-    import sys
-    import types
-
-    monkeypatch.setenv("BALLOONGYM_RECORDS", str(tmp_path / "records"))
-    monkeypatch.delenv("BALLOONGYM_HUB", raising=False)
-    monkeypatch.setattr(records, "HUB", "")
-    with pytest.raises(SystemExit, match="no hub set"):
-        records.need("reach", "2020-06")
-    hub = tmp_path / "hub"
-    hub.mkdir()
-    gym_env._cached_wind.cache_clear()  # a name is loaded once a process; another test may have loaded 2020-06
-    _save(wind, hub / "era5_global_2020-06_l6_3h.npz")
-    asked = []
-
-    class EntryNotFoundError(Exception):
-        pass
-
-    def download(repo, name, repo_type, revision, local_dir):
-        asked.append((repo, name, repo_type, revision))
-        if not (hub / name).exists():
-            raise EntryNotFoundError(name)
-        (Path(local_dir) / name).write_bytes((hub / name).read_bytes())
-
-    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=download))
-    monkeypatch.setitem(sys.modules, "huggingface_hub.errors", types.SimpleNamespace(EntryNotFoundError=EntryNotFoundError))
-    monkeypatch.setenv("BALLOONGYM_HUB", "someone/balloongym-records")
-    monkeypatch.setenv("BALLOONGYM_HUB_REVISION", "v1")
-    env = gym.make("BalloonGym/Reach-v0", wind="2020-06", task_kwargs={"distance_km": 1000.0}).unwrapped
-    assert env.task.starts == "spread"
-    assert asked == [("someone/balloongym-records", "era5_global_2020-06_l6_3h.npz", "dataset", "v1")]
-    assert (tmp_path / "records" / "era5_global_2020-06_l6_3h.npz").exists()
-    with pytest.raises(SystemExit, match="not on the hub"):
-        records.need("reach", "2020-07")
 
 
 # --- one time step option ----------------------------------------------------------------------------------------
@@ -139,9 +101,8 @@ def test_an_hourly_fleet_env_is_the_simulators_hourly_flight(wind, name):
 
 
 def test_every_task_runs_at_one_shared_step(wind):
-    for name in ("station_keeping", "reach", "max_distance", "waypoints"):
-        env = gym.make(f"BalloonGym/{balloongym.ENV_IDS[name]}-v0", wind=wind, step_minutes=60,
-                       task_kwargs={"distance_km": 1000.0} if name != "station_keeping" else None)
+    for name in ("StationKeeping", "Reach", "MaxDistance", "Waypoints"):
+        env = gym.make(f"BalloonGym/{name}-v0", wind=wind, step_minutes=60, **({"distance_km": 1000.0} if name != "StationKeeping" else {}))
         env.reset(seed=0)
         n, done = 0, False
         while not done:
@@ -178,7 +139,7 @@ def test_a_fleet_of_one_sees_what_station_env_shows_one_balloon(wind):
 
 
 def test_fleet_station_keeping_through_gymnasium_and_the_benchmark(wind):
-    env = gym.make("BalloonGym/StationKeepingFleet-v0", wind=wind, step_minutes=30, task_kwargs={"n_moves": 20})
+    env = gym.make("BalloonGym/StationKeeping-v0", wind=wind, n_balloons=4, step_minutes=30, episode_hours=10)
     check_env(env.unwrapped, skip_render_check=True)
     assert env.action_space == gym.spaces.MultiDiscrete([3] * 4)
     task = make_task("station_keeping", n_balloons=2, step_minutes=30, n_moves=20)
@@ -189,10 +150,10 @@ def test_fleet_station_keeping_through_gymnasium_and_the_benchmark(wind):
 # --- the vector environment --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("env_id,kwargs", [("BalloonGym/Reach-v0", {"task_kwargs": {"distance_km": 1000.0, "n_moves": 3}}),
-                                           ("BalloonGym/StationKeeping-v0", {"step_minutes": 30, "task_kwargs": {"n_moves": 3}}),
-                                           ("BalloonGym/StationKeepingFleet-v0", {"step_minutes": 30, "task_kwargs": {"n_moves": 3}}),
-                                           ("BalloonGym/WaypointsFleet-v0", {"action": "discrete", "task_kwargs": {"distance_km": 1000.0, "n_moves": 3}})])
+@pytest.mark.parametrize("env_id,kwargs", [("BalloonGym/Reach-v0", {"distance_km": 1000.0, "n_moves": 3}),
+                                           ("BalloonGym/StationKeeping-v0", {"step_minutes": 30, "n_moves": 3}),
+                                           ("BalloonGym/StationKeeping-v0", {"n_balloons": 4, "step_minutes": 30, "n_moves": 3}),
+                                           ("BalloonGym/WaypointsFleet-v0", {"action": "discrete", "distance_km": 1000.0, "n_moves": 3})])
 def test_vector_env_steps_a_batch_and_autoresets(wind, env_id, kwargs):
     envs = gym.make_vec(env_id, num_envs=5, vectorization_mode="vector_entry_point", wind=wind, **kwargs)
     obs, _ = envs.reset(seed=0)

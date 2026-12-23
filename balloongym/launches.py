@@ -1,6 +1,6 @@
 """Explicit launches: where and when a mission starts, checked against the wind it flies in.
 
-Fleet missions (missions.PilotConfig) and station keeping (tasks.make_task) can fix any part of a launch that is
+Fleet missions (missions.FleetConfig) and station keeping (tasks.make_task) can fix any part of a launch that is
 otherwise drawn from the seed: the region or station centre, each balloon's position and altitude, the start
 time (hours into the record, or UTC given the record's hour 0), and the fleet missions' sites and windows.
 Every check raises ValueError naming the setting.
@@ -109,11 +109,13 @@ def check_triple(point, what: str) -> tuple[float, float, float]:
 
 
 def place(lat: float, lon: float, field, what: str) -> tuple[float, float]:
-    """(lat, lon % 360) if the record holds the point"""
+    """(lat, lon) on the record's axes, if the record holds the point"""
     la, lo = np.asarray(field.lat, float), np.asarray(field.lon, float)
     lon = float(lon) % 360.0
     if not la[0] <= lat <= la[-1]:
         raise ValueError(f"{what} latitude {lat:g} is outside the record's {la[0]:g} to {la[-1]:g}")
+    if lon == 0.0 and lo[0] > 0.0 and lo[-1] == 360.0:
+        lon = 360.0  # the eastern edge of a regional record that ends at 360
     if not is_global(lo) and not lo[0] <= lon <= lo[-1]:
         raise ValueError(f"{what} longitude {lon:g} is outside the regional record's {lo[0]:g} to {lo[-1]:g}")
     return float(lat), lon
@@ -128,7 +130,7 @@ def check_altitude(altitude_km: float, field, what: str) -> float:
 
 
 def region(lat0: float, lon0: float, radius_km: float, field, what: str = "centre") -> tuple[float, float]:
-    """(lat0, lon0 % 360), if the record holds the whole disk of radius_km about it"""
+    """(lat0, lon0) on the record's axes, if the record holds the whole disk of radius_km about it"""
     la, lo = np.asarray(field.lat, float), np.asarray(field.lon, float)
     lat0, lon0 = place(lat0, lon0, field, what)
     reach = np.degrees(radius_km / scores.EARTH_RADIUS_KM)

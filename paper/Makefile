@@ -1,21 +1,21 @@
+# make            build main.pdf
+# make figures    redraw the figures from the data
+# make tables     print the numbers in Tables 3-8
 PYTHON ?= ../.venv/bin/python
-INPUTS = main.tex missions.tex references.bib rlj.sty rlj.bst
-.PHONY: all evidence
-all: outline.pdf balloongym-overleaf.zip
+FIGURES = figures/fidelity-transfer.pdf figures/training-winds.pdf figures/throughput.pdf
+DATA = tables.py $(wildcard scores/*.csv benchmark/*.json)
 
-outline.pdf: $(INPUTS)
+.PHONY: all figures tables
+all: main.pdf
+
+main.pdf: main.tex references.bib rlj.sty rlj.bst $(FIGURES) $(wildcard figures/*.pdf)
 	latexmk -pdf -halt-on-error -interaction=nonstopmode -outdir=.build main.tex
 	cp .build/main.pdf $@
 
-balloongym-overleaf.zip: $(INPUTS)
-	rm -f $@.tmp
-	zip -q $@.tmp $(INPUTS)
-	mv $@.tmp $@
+figures: $(FIGURES)
 
-evidence:
-	$(PYTHON) layers/layers.py
-	$(PYTHON) evidence/station.py
-	$(PYTHON) pilot/build.py
-	$(PYTHON) transfer/build.py
-	$(PYTHON) transfer/hours.py
-	$(PYTHON) fidelity/build.py
+$(FIGURES): %.pdf: %.py $(DATA)
+	$(PYTHON) $<
+
+tables:
+	$(PYTHON) tables.py
