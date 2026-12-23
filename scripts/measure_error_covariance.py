@@ -20,7 +20,7 @@ point in the launch band, divided by the mean square error there:
 Correlations are vector ones, u and v pooled, except u with v. Each record gives one set; the output keeps every
 record's set, so the spread across weeks is the variance (measured, not assumed).
 
---copy measures a simulator copy's error instead (truth minus the copy, balloon_sim.degrade.copy, with --size in
+--copy measures a simulator copy's error instead (truth minus the copy, balloongym.sim.degrade.copy, with --size in
 m/s for the error models), for the readings-on fidelity sweep (2026-11-18): each copy's belief gets the K of its
 own error. Copies that keep only some levels have no error at the kept ones, where a correlation is 0 / 0, so
 the output also carries `level_cov`, the level-by-level covariance per component (bottom to top), which keeps
@@ -38,9 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import jax
 
-from balloon_sim import degrade
-from balloon_sim.config import BeliefConfig
-from balloon_sim.wind import load_record
+from balloongym.sim import degrade
+from balloongym.sim.config import BeliefConfig
+from balloongym.sim.wind import load_record
 
 BAND = (-10.0, 10.0)
 KM_PER_DEG = 111.2
@@ -126,7 +126,7 @@ def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("records", nargs="+")
     ask.add_argument("--out", default="results/error-covariance.json")
-    ask.add_argument("--copy", help="measure this copy's error (balloon_sim.degrade.copy) instead of the day-old forecast's")
+    ask.add_argument("--copy", help="measure this copy's error (balloongym.sim.degrade.copy) instead of the day-old forecast's")
     ask.add_argument("--size", type=float, default=0.0, help="the copy's size in m/s, for the error models")
     ask.add_argument("--skip-direction", action="store_true")
     a = ask.parse_args()

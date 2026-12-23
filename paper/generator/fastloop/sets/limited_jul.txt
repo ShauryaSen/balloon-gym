@@ -1,1 +1,0 @@
-/home/sps252/balloongym-transfer/records/era5_train/era5_tropics_2019-07_l18_6h.npz
