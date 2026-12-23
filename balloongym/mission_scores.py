@@ -44,7 +44,8 @@ def _unit(lat, lon) -> np.ndarray:
 
 def closeness(lat, lon, point_lat, point_lon) -> np.ndarray:
     """Cosine of the great-circle angle from every position to every point: shape lat.shape + (points,)"""
-    return _unit(lat, lon) @ _unit(point_lat, point_lon).T
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):  # false alarms from some NumPy builds on Apple silicon
+        return _unit(lat, lon) @ _unit(point_lat, point_lon).T
 
 
 def within(lat, lon, point_lat, point_lon, radius_km: float) -> np.ndarray:
